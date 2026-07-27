@@ -121,6 +121,14 @@ export async function POST(req: NextRequest) {
         textContent = sheets.join('\n\n')
       } else if (ext === 'txt') {
         textContent = maybeCleanWhatsApp(buffer.toString('utf-8'))
+      } else if (ext === 'zip') {
+        // WhatsApp "Export Chat" often bundles the conversation as a .zip containing _chat.txt.
+        const JSZip = (await import('jszip')).default
+        const zip = await JSZip.loadAsync(buffer)
+        const names = Object.keys(zip.files).filter(n => !zip.files[n].dir && /\.txt$/i.test(n))
+        const pick = names.find(n => /_chat\.txt$/i.test(n)) || names[0]
+        if (!pick) return NextResponse.json({ error: 'No chat text (.txt) was found inside that zip.' }, { status: 400 })
+        textContent = maybeCleanWhatsApp(await zip.files[pick].async('string'))
       } else {
         return NextResponse.json({ error: `Unsupported file type: .${ext}` }, { status: 400 })
       }
