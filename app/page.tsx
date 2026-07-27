@@ -1093,6 +1093,26 @@ export default function Home() {
     }
   }
   function ccSelectPerson(uid: string) { setCcUserId(uid); fetchControlCenter(ccGroupId, uid) }
+  // Owner-only: pull IN/OUT times out of the WhatsApp chat into an Excel spreadsheet.
+  async function exportWhatsappTimes() {
+    if (!user || user.email !== SUPER_OWNER_EMAIL || !userGroupId) return
+    setLoading(true)
+    setMessages(prev => [...prev, { role: 'assistant', content: '📊 Reading the chat and pulling out the in/out times…' }])
+    try {
+      const res = await fetch('/api/whatsapp-times', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ userId: user.id, groupId: userGroupId, userEmail: user.email }) })
+      const data = await res.json()
+      const rows = data.rows || []
+      if (!rows.length) { setMessages(prev => [...prev, { role: 'assistant', content: data.error || 'I didn’t find any in/out times in the chat. Make sure the messages actually contain times (e.g. “in 0700 out 1530”).' }]); setLoading(false); return }
+      const XLSX = await import('xlsx')
+      const sheet = XLSX.utils.json_to_sheet(rows.map((r: any) => ({ Date: r.date || '', Name: r.name || '', 'Time In': r.timeIn || '', 'Time Out': r.timeOut || '', Notes: r.notes || '' })))
+      sheet['!cols'] = [{ wch: 12 }, { wch: 20 }, { wch: 10 }, { wch: 10 }, { wch: 30 }]
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, sheet, 'In-Out Times')
+      XLSX.writeFile(wb, 'WhatsApp_In_Out_Times.xlsx')
+      setMessages(prev => [...prev, { role: 'assistant', content: `✅ Done — I found **${rows.length}** entr${rows.length === 1 ? 'y' : 'ies'} and downloaded **WhatsApp_In_Out_Times.xlsx**. Check your downloads.` }])
+    } catch { setMessages(prev => [...prev, { role: 'assistant', content: 'Sorry — I couldn’t build the spreadsheet. Try again in a moment.' }]) }
+    setLoading(false)
+  }
   // Owner-only: import a WhatsApp "Export chat" .txt for the hospital being viewed. Replaces the old copy.
   async function uploadWhatsApp(file: File) {
     if (!user || user.email !== SUPER_OWNER_EMAIL) return
@@ -1929,6 +1949,13 @@ export default function Home() {
     if (whatsappMode) {
       const userMessage = input.trim()
       if (!userMessage) return
+      // "export / excel / spreadsheet" → build the in/out times sheet instead of chatting.
+      if (/\b(excel|spreadsheet|export)\b/i.test(userMessage)) {
+        setInput('')
+        setMessages(prev => [...prev, { role: 'user', content: userMessage }])
+        await exportWhatsappTimes()
+        return
+      }
       setInput('')
       const updated = [...messages, { role: 'user', content: userMessage }]
       setMessages(updated)
@@ -3988,7 +4015,20 @@ export default function Home() {
         )}
 
         <div className="chat-area" style={{ flex: 1, overflowY: 'auto', padding: '3.4rem 2rem 1rem' }}>
-          {messages.length === 0 && (
+          {messages.length === 0 && whatsappMode && (
+            <div style={{ maxWidth: '520px', margin: '3.5rem auto 0', textAlign: 'center' }}>
+              <div style={{ fontSize: '2.2rem', marginBottom: '0.5rem' }}>&#128172;</div>
+              <div style={{ fontSize: '1.25rem', fontWeight: 700, color: '#e2e8f0', marginBottom: '0.3rem' }}>WhatsApp Chat <span style={{ color: '#25D366' }}>— private to you</span></div>
+              <div style={{ fontSize: '0.86rem', color: '#94a3b8', lineHeight: 1.6, marginBottom: '1.4rem' }}>COR answers only from your team&rsquo;s group texts. Ask about them, or pull everyone&rsquo;s in/out times into a spreadsheet.</div>
+              <button onClick={exportWhatsappTimes} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', padding: '0.8rem 1.3rem', borderRadius: '12px', border: 'none', background: '#25D366', color: '#062b16', fontSize: '0.9rem', fontWeight: 700, cursor: 'pointer', boxShadow: '0 4px 16px rgba(37,211,102,0.25)' }}>&#128202; Export in/out times to Excel</button>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', justifyContent: 'center', marginTop: '1.4rem' }}>
+                {['What were everyone’s hours this week?', 'Who worked the weekend?', 'List all the in and out times'].map(q => (
+                  <button key={q} onClick={() => { setInput(q); setTimeout(() => sendMessage(), 0) }} style={{ padding: '0.4rem 0.75rem', borderRadius: '999px', border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(255,255,255,0.03)', color: '#94a3b8', fontSize: '0.74rem', cursor: 'pointer' }}>{q}</button>
+                ))}
+              </div>
+            </div>
+          )}
+          {messages.length === 0 && !whatsappMode && (
             <div className="idle-container" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'space-between', height: '100%', minHeight: '400px' }}>
               <div style={{ textAlign: 'center', paddingTop: '3rem' }}>
                 <div className="idle-title" style={{ fontSize: '1.5rem', fontWeight: '300', color: '#e2e8f0', marginBottom: '0.5rem', letterSpacing: '-0.02em' }}>Hello, I am <span style={{ color: '#e63946', fontWeight: '700' }}>COR</span></div>

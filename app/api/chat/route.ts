@@ -243,7 +243,7 @@ Return only the summary, no preamble.`
       // Private to the uploader only — never visible to other team members.
       const { data: tc } = await supabase.from('documents')
         .select('content').eq('category', 'TeamChat').eq('group_id', groupId).eq('user_id', userId).neq('archived', true).limit(60)
-      chatText = (tc || []).map((d: any) => (d.content || '').trim()).filter(Boolean).join('\n').slice(0, 14000)
+      chatText = (tc || []).map((d: any) => (d.content || '').trim()).filter(Boolean).join('\n').slice(0, 60000)
     }
     const system = `You are COR in WhatsApp Chat mode. You answer using ONLY the team's WhatsApp group chat below.
 - Use ONLY these messages. Do NOT add outside perfusion knowledge, protocols, guidelines, or anything not in the chat.
