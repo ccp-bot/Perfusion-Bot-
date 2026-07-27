@@ -203,6 +203,7 @@ export default function Home() {
   const [ccMembers, setCcMembers] = useState<any[]>([])
   const [ccLoading, setCcLoading] = useState(false)
   const [whatsappUploading, setWhatsappUploading] = useState(false)
+  const [whatsappMode, setWhatsappMode] = useState(false)
   const [answerTemplates, setAnswerTemplates] = useState<any[]>([])
   const [templatesLoading, setTemplatesLoading] = useState(false)
   const [templateForm, setTemplateForm] = useState<{ id?: number; topic: string; format: string } | null>(null)
@@ -1923,6 +1924,30 @@ export default function Home() {
 
   async function sendMessage() {
     if (!input.trim() && !attachedImage) return
+
+    // WhatsApp Chat mode — a separate "brain" that answers ONLY from the group chat.
+    if (whatsappMode) {
+      const userMessage = input.trim()
+      if (!userMessage) return
+      setInput('')
+      const updated = [...messages, { role: 'user', content: userMessage }]
+      setMessages(updated)
+      setLoading(true)
+      try {
+        const res = await fetch('/api/chat', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: userMessage, messages, userId: user?.id, groupId: userGroupId, userEmail: user?.email, whatsappMode: true })
+        })
+        const data = await res.json()
+        const final = [...updated, { role: 'assistant', content: data.answer || 'No response.' }]
+        setMessages(final)
+        await autoSaveHistory(final)
+      } catch {
+        setMessages(prev => [...prev, { role: 'assistant', content: 'Error getting response.' }])
+      }
+      setLoading(false)
+      return
+    }
 
     // If in extra equipment mode after case log
     if (caseLogExtraMode) {
@@ -3955,6 +3980,12 @@ export default function Home() {
         {messages.length > 0 && (
           <button onClick={startNewChat} title="Start a new chat" style={{ position: 'absolute', top: 'calc(0.6rem + env(safe-area-inset-top))', right: '0.9rem', zIndex: 50, padding: '0.4rem 0.8rem', borderRadius: '10px', background: '#161b24', border: '1px solid rgba(255,255,255,0.14)', boxShadow: '0 2px 10px rgba(0,0,0,0.4)', cursor: 'pointer', color: '#cbd5e1', fontSize: '0.78rem', fontWeight: 500, display: 'flex', alignItems: 'center', gap: '0.3rem' }}>+ New chat</button>
         )}
+        {userGroupId && (
+          <button onClick={() => { setWhatsappMode(m => !m); setMessages([]); setActivePanel(null); setSidebarOpen(false) }} title="Talk only about your WhatsApp group chat" style={{ position: 'absolute', top: 'calc(0.6rem + env(safe-area-inset-top))', left: 'calc(3.6rem + env(safe-area-inset-left))', zIndex: 50, padding: '0.4rem 0.8rem', borderRadius: '10px', background: whatsappMode ? '#25D366' : '#161b24', border: `1px solid ${whatsappMode ? '#25D366' : 'rgba(255,255,255,0.14)'}`, boxShadow: '0 2px 10px rgba(0,0,0,0.4)', cursor: 'pointer', color: whatsappMode ? '#062b16' : '#cbd5e1', fontSize: '0.78rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.35rem' }}>&#128172; {whatsappMode ? 'WhatsApp: ON' : 'WhatsApp'}</button>
+        )}
+        {whatsappMode && (
+          <div style={{ position: 'absolute', top: 'calc(3.1rem + env(safe-area-inset-top))', left: '50%', transform: 'translateX(-50%)', zIndex: 40, background: 'rgba(37,211,102,0.12)', border: '1px solid rgba(37,211,102,0.4)', color: '#4ade80', fontSize: '0.68rem', fontWeight: 600, padding: '0.3rem 0.7rem', borderRadius: '999px', whiteSpace: 'nowrap' }}>&#128172; WhatsApp Chat mode — answering only from your group texts</div>
+        )}
 
         <div className="chat-area" style={{ flex: 1, overflowY: 'auto', padding: '3.4rem 2rem 1rem' }}>
           {messages.length === 0 && (
@@ -4137,7 +4168,7 @@ export default function Home() {
                   vertically centered because the box is sized to it (see the sizing effect above). */}
               {!input && !listening && (
                 <div ref={phRef} style={{ position: 'absolute', left: '1.1rem', right: '1.1rem', top: '0.75rem', color: '#4a5568', fontSize: '0.88rem', lineHeight: 1.4, whiteSpace: 'normal', overflowWrap: 'break-word', pointerEvents: 'none' }}>
-                  {caseLogExtraMode ? 'Item name + qty (e.g. "Cell Saver tubing 2") or "done"' : caseLogReview ? 'Add more details, or use the card above to save…' : caseLogging ? (caseLogMissing[0] ? `Tell me the ${caseLogMissing[0].toLowerCase()} (or several at once)…` : 'Tell COR about your case…') : COR_PLACEHOLDERS[placeholderIndex]}
+                  {whatsappMode ? 'Ask about your WhatsApp group chat…' : caseLogExtraMode ? 'Item name + qty (e.g. "Cell Saver tubing 2") or "done"' : caseLogReview ? 'Add more details, or use the card above to save…' : caseLogging ? (caseLogMissing[0] ? `Tell me the ${caseLogMissing[0].toLowerCase()} (or several at once)…` : 'Tell COR about your case…') : COR_PLACEHOLDERS[placeholderIndex]}
                 </div>
               )}
               {listening && (

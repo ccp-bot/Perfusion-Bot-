@@ -23,7 +23,7 @@ const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! })
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY! })
 
 export async function POST(req: NextRequest) {
-  const { message, messages, saveMode, category, summaryToSave, userId, groupId, userEmail, caseLogMode, caseLogData, logbookFields, caseNotesFields } = await req.json()
+  const { message, messages, saveMode, category, summaryToSave, userId, groupId, userEmail, caseLogMode, caseLogData, logbookFields, caseNotesFields, whatsappMode } = await req.json()
 
   // ── SAVE MODE ──────────────────────────────────────────────
   if (saveMode && summaryToSave && category) {
@@ -232,6 +232,30 @@ Return only the summary, no preamble.`
         .from('daily_usage')
         .upsert({ user_id: userId, usage_date: today, count: current + 1 }, { onConflict: 'user_id,usage_date' })
     } catch { /* table missing or transient error — don't block the user */ }
+  }
+
+  // ── WHATSAPP CHAT MODE ─────────────────────────────────────
+  // A separate "brain": COR answers ONLY from this hospital's uploaded WhatsApp/team chat —
+  // no protocols, no guidelines, no general perfusion knowledge.
+  if (whatsappMode) {
+    let chatText = ''
+    if (groupId) {
+      const { data: tc } = await supabase.from('documents')
+        .select('content').eq('category', 'TeamChat').eq('group_id', groupId).neq('archived', true).limit(60)
+      chatText = (tc || []).map((d: any) => (d.content || '').trim()).filter(Boolean).join('\n').slice(0, 14000)
+    }
+    const system = `You are COR in WhatsApp Chat mode. You answer using ONLY the team's WhatsApp group chat below.
+- Use ONLY these messages. Do NOT add outside perfusion knowledge, protocols, guidelines, or anything not in the chat.
+- If the answer is not in the chat, say plainly that you don't see it discussed in the group chat.
+- Attribute to who said it when useful ("Jordan mentioned…"). Keep answers clean with short bullets when listing.
+- Do NOT add a SOURCES line.
+${chatText ? `TEAM WHATSAPP GROUP CHAT:\n${chatText}` : 'No WhatsApp chat has been uploaded for this hospital yet — tell the user to add one with the "Update WhatsApp chat" button in the Control Center.'}`
+    const wr = await anthropic.messages.create({
+      model: 'claude-sonnet-4-6', max_tokens: 1500, system,
+      messages: [...(messages || []).map((m: any) => ({ role: m.role, content: m.content })), { role: 'user', content: message }],
+    })
+    const wa = wr.content[0].type === 'text' ? wr.content[0].text : 'No response'
+    return NextResponse.json({ answer: wa, usedDocs: [] })
   }
 
   // ── NORMAL CHAT ────────────────────────────────────────────
