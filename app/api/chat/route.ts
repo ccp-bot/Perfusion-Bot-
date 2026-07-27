@@ -239,9 +239,10 @@ Return only the summary, no preamble.`
   // no protocols, no guidelines, no general perfusion knowledge.
   if (whatsappMode) {
     let chatText = ''
-    if (groupId) {
+    if (groupId && userId) {
+      // Private to the uploader only — never visible to other team members.
       const { data: tc } = await supabase.from('documents')
-        .select('content').eq('category', 'TeamChat').eq('group_id', groupId).neq('archived', true).limit(60)
+        .select('content').eq('category', 'TeamChat').eq('group_id', groupId).eq('user_id', userId).neq('archived', true).limit(60)
       chatText = (tc || []).map((d: any) => (d.content || '').trim()).filter(Boolean).join('\n').slice(0, 14000)
     }
     const system = `You are COR in WhatsApp Chat mode. You answer using ONLY the team's WhatsApp group chat below.
@@ -305,17 +306,23 @@ ${chatText ? `TEAM WHATSAPP GROUP CHAT:\n${chatText}` : 'No WhatsApp chat has be
       const metaById: Record<string, any> = {}
       for (const m of (meta || [])) metaById[m.id] = m
       semanticDocs = matches
-        .filter((m: any) => inGroup(metaById[m.id]) && !(metaById[m.id]?.category === 'TeamChat' && !wantsChat))
+        .filter((m: any) => {
+          const info = metaById[m.id]
+          if (!inGroup(info)) return false
+          // Team chat (WhatsApp) is private to its uploader AND only when explicitly asked about.
+          if (info?.category === 'TeamChat' && (!wantsChat || String(info.user_id) !== String(userId))) return false
+          return true
+        })
         .map((m: any) => ({ id: m.id, content: m.content, source_file: metaById[m.id]?.source_file }))
         .slice(0, 5)
     }
 
-    // 1b) When the chat is explicitly asked about, pull the team-chat directly so it's reliably included.
+    // 1b) When the chat is explicitly asked about, pull the team-chat directly — but only for its uploader.
     let chatDocs: any[] = []
-    if (wantsChat && groupId) {
+    if (wantsChat && groupId && userId) {
       const { data: tc } = await supabase.from('documents')
         .select('id, content, group_id, institution_id, archived, source_file, user_id')
-        .eq('category', 'TeamChat').eq('group_id', groupId).limit(6)
+        .eq('category', 'TeamChat').eq('group_id', groupId).eq('user_id', userId).limit(6)
       chatDocs = (tc || []).filter(inGroup).map((d: any) => ({ id: d.id, content: d.content, source_file: d.source_file || 'Team WhatsApp chat' }))
     }
 
