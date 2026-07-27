@@ -14,6 +14,28 @@ const admin = process.env.SUPABASE_SERVICE_ROLE_KEY
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! })
 const SUPER_OWNER = 'cliftonmarschel@gmail.com'
 
+// If a .txt looks like a WhatsApp "Export chat" file, reformat it into clean "date — Name: message"
+// lines (joining multi-line messages, dropping media/system noise) so COR can reason over it.
+function maybeCleanWhatsApp(raw: string): string {
+  const lines = raw.split(/\r?\n/)
+  // iOS:  [7/15/26, 3:04:12 PM] Name: msg     Android: 7/15/26, 3:04 PM - Name: msg
+  const ios = /^\u200E?\[(\d{1,2}\/\d{1,2}\/\d{2,4}),?\s+[\d:.\sapmAPM]+\]\s*([^:]{1,60}?):\s?(.*)$/
+  const android = /^(\d{1,2}\/\d{1,2}\/\d{2,4}),?\s+[\d:.\sapmAPM]+\s-\s([^:]{1,60}?):\s?(.*)$/
+  const dropText = /^(<Media omitted>|image omitted|video omitted|audio omitted|sticker omitted|GIF omitted|This message was deleted|You deleted this message|Missed voice call|Missed video call|null)$/i
+  const out: string[] = []
+  let cur: { date: string, who: string, text: string } | null = null
+  let matches = 0
+  const flush = () => { if (cur && cur.text.trim() && !dropText.test(cur.text.trim())) out.push(`${cur.date} — ${cur.who}: ${cur.text.trim()}`); cur = null }
+  for (const line of lines) {
+    const m = line.match(ios) || line.match(android)
+    if (m) { matches++; flush(); cur = { date: m[1], who: m[2].trim(), text: m[3] || '' } }
+    else if (cur && line.trim()) cur.text += ' ' + line.trim() // continuation of the previous message
+  }
+  flush()
+  if (matches < 3) return raw // not a WhatsApp export — leave it untouched
+  return `Team WhatsApp chat export (${out.length} messages).\n\n` + out.join('\n')
+}
+
 // Split text into chunks of roughly maxChars, breaking on paragraph boundaries
 function chunkText(text: string, maxChars = 1500): string[] {
   const paragraphs = text.split(/\n\s*\n/)
@@ -98,7 +120,7 @@ export async function POST(req: NextRequest) {
         }
         textContent = sheets.join('\n\n')
       } else if (ext === 'txt') {
-        textContent = buffer.toString('utf-8')
+        textContent = maybeCleanWhatsApp(buffer.toString('utf-8'))
       } else {
         return NextResponse.json({ error: `Unsupported file type: .${ext}` }, { status: 400 })
       }
