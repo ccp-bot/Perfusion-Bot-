@@ -138,6 +138,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'No text content could be extracted' }, { status: 400 })
   }
 
+  // TeamChat (e.g. a WhatsApp export) is a single refreshable document per hospital — a new import
+  // fully REPLACES the old one, so there are never stale duplicates.
+  if (category === 'TeamChat' && groupId) {
+    await supabase.from('documents').delete().eq('category', 'TeamChat').eq('group_id', groupId)
+  }
+
   // Re-uploading a Protocol/Policy file with the same name = a new version.
   // Archive the previous version: keep it viewable, but remove its embeddings so
   // COR no longer searches it (only the current version drives answers).

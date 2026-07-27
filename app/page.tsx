@@ -202,6 +202,7 @@ export default function Home() {
   const [ccData, setCcData] = useState<any>(null)
   const [ccMembers, setCcMembers] = useState<any[]>([])
   const [ccLoading, setCcLoading] = useState(false)
+  const [whatsappUploading, setWhatsappUploading] = useState(false)
   const [answerTemplates, setAnswerTemplates] = useState<any[]>([])
   const [templatesLoading, setTemplatesLoading] = useState(false)
   const [templateForm, setTemplateForm] = useState<{ id?: number; topic: string; format: string } | null>(null)
@@ -1091,6 +1092,28 @@ export default function Home() {
     }
   }
   function ccSelectPerson(uid: string) { setCcUserId(uid); fetchControlCenter(ccGroupId, uid) }
+  // Owner-only: import a WhatsApp "Export chat" .txt for the hospital being viewed. Replaces the old copy.
+  async function uploadWhatsApp(file: File) {
+    if (!user || user.email !== SUPER_OWNER_EMAIL) return
+    const gid = ccGroupId || userGroupId
+    if (!gid) { alert('Pick a hospital first.'); return }
+    setWhatsappUploading(true)
+    const fd = new FormData()
+    fd.append('file', file)
+    fd.append('category', 'TeamChat')
+    fd.append('userId', user.id)
+    fd.append('userEmail', user.email)
+    fd.append('userRole', userRole || 'owner')
+    fd.append('groupId', String(gid))
+    fd.append('folder', 'WhatsApp')
+    try {
+      const res = await fetch('/api/upload', { method: 'POST', body: fd })
+      const data = await res.json().catch(() => ({}))
+      if (res.ok && !data.error) { alert(`✅ WhatsApp chat updated — COR read ${data.chunks || 0} sections and can now answer from it.`); fetchControlCenter(gid, ccMode === 'individual' ? ccUserId : undefined) }
+      else alert(data.error || 'Could not import that file. Make sure it’s the .txt from WhatsApp’s “Export chat”.')
+    } catch { alert('Upload failed — check your connection and try again.') }
+    setWhatsappUploading(false)
+  }
 
   // ── Global Library: platform-wide reference docs (IFUs) for every hospital ──
   async function fetchGlobalLibrary() {
@@ -2719,6 +2742,20 @@ export default function Home() {
                   <div style={{ fontSize: '0.75rem', color: '#94a3b8', marginBottom: '0.9rem' }}>
                     Viewing {ccMode === 'company' ? <b style={{ color: '#e2e8f0' }}>{hospName}</b> : <><b style={{ color: '#e2e8f0' }}>{personName || 'a member'}</b> <span style={{ color: '#64748b' }}>· {hospName}</span></>}
                   </div>
+
+                  {/* Owner-only: one-tap WhatsApp chat refresh for this hospital */}
+                  {user?.email === SUPER_OWNER_EMAIL && ccMode === 'company' && (
+                    <div style={{ marginBottom: '1rem' }}>
+                      <input type="file" accept=".txt" id="whatsapp-refresh" style={{ display: 'none' }} onChange={async e => { const f = e.target.files?.[0]; if (f) await uploadWhatsApp(f); e.target.value = '' }} />
+                      <label htmlFor="whatsapp-refresh" style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', background: 'linear-gradient(135deg, rgba(37,211,102,0.14), rgba(37,211,102,0.04))', border: '1px solid rgba(37,211,102,0.4)', borderRadius: '12px', padding: '0.7rem 0.85rem', cursor: whatsappUploading ? 'wait' : 'pointer' }}>
+                        <span style={{ fontSize: '1.3rem' }}>{whatsappUploading ? '⏳' : '🔄'}</span>
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontSize: '0.84rem', fontWeight: 600, color: '#e2e8f0' }}>{whatsappUploading ? 'Updating…' : `Update WhatsApp chat`}</div>
+                          <div style={{ fontSize: '0.66rem', color: '#64748b' }}>Import the exported .txt for {hospName.split(' ').slice(0, 2).join(' ')} — replaces the old copy</div>
+                        </div>
+                      </label>
+                    </div>
+                  )}
 
                   {ccLoading && <div style={{ textAlign: 'center', color: '#4a5568', fontSize: '0.82rem', marginTop: '2rem' }}>Loading…</div>}
 
