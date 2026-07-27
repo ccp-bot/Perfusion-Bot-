@@ -262,6 +262,10 @@ Return only the summary, no preamble.`
         (!!userId && !!info.user_id && String(info.user_id) === String(userId) && (!info.group_id || String(info.group_id) === String(groupId)))
       )
 
+    // Team chat (e.g. WhatsApp) is private context — only pull it in when the perfusionist
+    // EXPLICITLY asks about the chat. Otherwise it's excluded from every answer.
+    const wantsChat = /\b(whats?app|whats app|group chat|team chat|group message|group thread|the group chat|the chat)\b/i.test(`${message} ${retrievalQuery}`)
+
     // 1) Semantic search across all docs.
     const { data: rawMatches } = await supabase.rpc('match_documents', {
       query_embedding: embedding,
@@ -273,10 +277,22 @@ Return only the summary, no preamble.`
     if (matches.length > 0) {
       // match_documents only returns id/content/similarity — look up each match's group/institution to scope it.
       const ids = matches.map((m: any) => m.id)
-      const { data: meta } = await supabase.from('documents').select('id, group_id, institution_id, archived, source_file, user_id').in('id', ids)
+      const { data: meta } = await supabase.from('documents').select('id, group_id, institution_id, archived, source_file, user_id, category').in('id', ids)
       const metaById: Record<string, any> = {}
       for (const m of (meta || [])) metaById[m.id] = m
-      semanticDocs = matches.filter((m: any) => inGroup(metaById[m.id])).map((m: any) => ({ id: m.id, content: m.content, source_file: metaById[m.id]?.source_file })).slice(0, 5)
+      semanticDocs = matches
+        .filter((m: any) => inGroup(metaById[m.id]) && !(metaById[m.id]?.category === 'TeamChat' && !wantsChat))
+        .map((m: any) => ({ id: m.id, content: m.content, source_file: metaById[m.id]?.source_file }))
+        .slice(0, 5)
+    }
+
+    // 1b) When the chat is explicitly asked about, pull the team-chat directly so it's reliably included.
+    let chatDocs: any[] = []
+    if (wantsChat && groupId) {
+      const { data: tc } = await supabase.from('documents')
+        .select('id, content, group_id, institution_id, archived, source_file, user_id')
+        .eq('category', 'TeamChat').eq('group_id', groupId).limit(6)
+      chatDocs = (tc || []).filter(inGroup).map((d: any) => ({ id: d.id, content: d.content, source_file: d.source_file || 'Team WhatsApp chat' }))
     }
 
     // 2) Keyword pass — a named protocol (e.g. a surgeon like "Catrip") can rank low semantically
@@ -297,13 +313,13 @@ Return only the summary, no preamble.`
         .slice(0, 3)
     }
 
-    // 3) Merge — keyword-matched protocols first (most specific), then semantic; dedup by id.
+    // 3) Merge — team chat first when asked for, then keyword-matched protocols, then semantic; dedup by id.
     const seen = new Set<any>()
     const merged: any[] = []
-    for (const d of [...keywordDocs, ...semanticDocs]) {
+    for (const d of [...chatDocs, ...keywordDocs, ...semanticDocs]) {
       if (!seen.has(d.id)) { seen.add(d.id); merged.push(d) }
     }
-    const finalDocs = merged.slice(0, 6)
+    const finalDocs = merged.slice(0, wantsChat ? 8 : 6)
     if (finalDocs.length > 0) {
       // Label each chunk with the document it came from so COR attributes to the correct source
       // and does NOT mislabel a general reference (e.g. another hospital's manual) as this user's own protocol.
