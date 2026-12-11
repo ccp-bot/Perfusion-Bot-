@@ -1,0 +1,304 @@
+// COR Daily Task Assistant — the chat side.
+// Decides whether a chat message is about the department checklist / equipment list, and if so answers it.
+//
+// Flow:
+//   1. Cheap regex screen. Most clinical questions never get past this (no DB call, no extra AI call).
+//   2. Fast paths with no AI call: "What do I need to do today?" and "D-03 done".
+//   3. Everything else that passed the screen goes to Claude with tools; Claude picks the action
+//      (or says "not a task message", and the chat falls through to normal COR).
+// Every reply from here ends with TASK_MARKER (an invisible character) so a short follow-up
+// ("cart 2", "undo") is routed back here instead of to the clinical RAG pipeline.
+
+import Anthropic from '@anthropic-ai/sdk'
+import {
+  DEPT_TZ, localDate, localTime, addDays, zonedToUtc, normalizeCode, shortDay,
+  getTodayList, loadGroupState, markTasksDone, updateEquipment, undoLastCompletion, resolveName,
+  formatEquipment, taskStatus, TaskSetupError, NOT_SET_UP, type GroupState, type EquipmentChange,
+} from './dailyTasks'
+
+export const TASK_MARKER = '⁣' // invisible separator — tags task-assistant replies in chat history
+
+// ── 1. Screening ───────────────────────────────────────────────
+const CODE_RE = /\b[DWQ]\s?-?\s?0?\d{1,2}\b/i
+const DONE_RE = /\b(done|did|finished|complete|completed|took out|taken out|emptied|cleaned|ran|checked|built|sent( out)?|updated|stocked|restocked|handled|took care of|mark(ed)?|log(ged)?)\b/i
+const TASK_WORD_RE = /\b(7\s?(am|a\.m\.)|seven am|update|back-?up|stock|ecmos?|carts?|circuits?|qcs?|quality controls?|database|trash|garbage|pumps?)\b/i
+const EQUIP_RE = /\b(expir\w*|exp|tags?|swap\w*|replaced|replacement|equipment (list|check)|lot number)\b/i
+const LIST_RE = /\b(to-?do|task list|checklist|due today|what'?s due|overdue|what'?s left|daily tasks|today'?s (list|tasks))\b/i
+const UNDO_RE = /^\s*(undo|undo that|oops|scratch that|that was (a )?(mistake|wrong))\b/i
+
+function lastAssistantWasTask(messages: any[]): boolean {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.role === 'assistant') return String(messages[i]?.content || '').includes(TASK_MARKER)
+  }
+  return false
+}
+
+export function looksLikeTaskMessage(message: string, messages: any[]): boolean {
+  const m = (message || '').trim()
+  if (!m) return false
+  if (isTodayListRequest(m) || parseQuickDone(m)) return true
+  if (lastAssistantWasTask(messages) && (m.length < 400 || EQUIP_RE.test(m))) return true
+  return CODE_RE.test(m) || (DONE_RE.test(m) && TASK_WORD_RE.test(m)) || EQUIP_RE.test(m) || LIST_RE.test(m) || UNDO_RE.test(m)
+}
+
+// ── 2. Fast paths ──────────────────────────────────────────────
+function clean(m: string): string {
+  return m.trim().replace(/^(hey|hi|ok|okay|yo)?\s*,?\s*(cor\b)?\s*[,:]?\s*/i, '').replace(/[?.!\s]+$/, '').toLowerCase()
+}
+
+/** "What do I need to do today?", "what's due", "today's tasks", "checklist", "to do list" … */
+export function isTodayListRequest(message: string): boolean {
+  const t = clean(message)
+  if (!t || t.length > 70) return false
+  return [
+    /^(what|wht)( else)? (do|should|have|must) (i|we) (need to |have to |got to |gotta )?(do|get done|take care of)( today| now| this morning| this shift| for today)?$/,
+    /^what (needs|has) to (be done|get done|happen)( today| now)?$/,
+    /^what('?s| is) (due|left|on the list|on my list|on the checklist|on deck|outstanding|overdue)( today| now| for today)?$/,
+    /^(show( me)?|give me|pull up|get|list)? ?(today'?s|the|my|our)? ?(daily )?(to ?-?do|task|tasks|checklist|list|duties)( list)?( for today| today)?$/,
+    /^(anything|what('?s| is)) (due|overdue|expiring)( today| now| soon)?$/,
+  ].some(r => r.test(t))
+}
+
+/** "D-03 done", "d3 and d5 done", "done W-01" → ['D-03', 'D-05']. Null if the message says anything else. */
+export function parseQuickDone(message: string): string[] | null {
+  const t = message.trim()
+  if (t.length > 80) return null
+  const codes = (t.match(/\b[DWQ]\s?-?\s?0?\d{1,2}\b/gi) || []).map(c => normalizeCode(c.replace(/\s+/g, ''))).filter(Boolean) as string[]
+  if (!codes.length) return null
+  const rest = t
+    .replace(/\b[DWQ]\s?-?\s?0?\d{1,2}\b/gi, ' ')
+    .replace(/\b(is|are|was|were|all|just|i|we|did|have|has|been|and|also|both|now|today|task|tasks|mark|marked|as|it|please)\b/gi, ' ')
+    .replace(/\b(done|complete|completed|finished|checked off|check|checked)\b/gi, ' ')
+    .replace(/[,&+.!✓✔\s-]+/g, ' ')
+    .trim()
+  if (rest) return null
+  if (!/\b(done|complete|completed|finished|check|checked|✓|✔)/i.test(t) && !/[✓✔]/.test(t)) return null
+  return Array.from(new Set(codes))
+}
+
+// ── 3. Claude with tools ───────────────────────────────────────
+function buildTools(taskCodes: string[]): Anthropic.Messages.Tool[] {
+  return [
+    {
+      name: 'get_todays_list',
+      description: "Show today's checklist: daily tasks, weekly/quarterly tasks due today, overdue tasks, and equipment expiring within 30 days. Use for any request to see what's due, left, overdue, or expiring.",
+      input_schema: { type: 'object', properties: {} },
+    },
+    {
+      name: 'mark_tasks_done',
+      description: 'Log that one or more checklist tasks were completed.',
+      input_schema: {
+        type: 'object',
+        properties: {
+          task_codes: { type: 'array', items: { type: 'string', enum: taskCodes }, description: 'Codes of the tasks that were done.' },
+          done_by: { type: 'string', description: 'Only if the user says someone other than themselves did it: that person\'s name as the user wrote it.' },
+          completed_at_local: { type: 'string', description: 'Only if the user gives a time or day other than now: local wall-clock time as YYYY-MM-DDTHH:MM (24-hour). For a day with no time, use 12:00.' },
+          note: { type: 'string', description: 'Only if the user adds a remark worth keeping with the log (e.g. "low on 3/8 tubing").' },
+        },
+        required: ['task_codes'],
+      },
+    },
+    {
+      name: 'update_equipment',
+      description: 'Record a new tag and/or expiration date for equipment (an item was swapped or re-checked), or add items to the equipment list (including a pasted equipment check).',
+      input_schema: {
+        type: 'object',
+        properties: {
+          changes: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                ref: { type: 'string', description: 'Ref of the existing item (E1, E2 …) when the user means an item already on the list. Leave out only for a genuinely new item.' },
+                location: { type: 'string', description: 'Where the item lives, e.g. "ECMO cart 2", "OR43". Required for new items.' },
+                item: { type: 'string', description: 'What it is, e.g. "Oxygenator", "Circuit pack". Required for new items.' },
+                tag: { type: 'string', description: 'New tag/ID number, only if given.' },
+                expiration_date: { type: 'string', description: 'New expiration as YYYY-MM-DD, only if given. Month+year only → last day of that month. Two-digit years are 20xx.' },
+                notes: { type: 'string' },
+              },
+            },
+          },
+        },
+        required: ['changes'],
+      },
+    },
+    {
+      name: 'show_equipment',
+      description: 'Look up the equipment list, or items matching a search such as "ECMO 2" or "oxygenator".',
+      input_schema: { type: 'object', properties: { search: { type: 'string' } } },
+    },
+    {
+      name: 'undo_last',
+      description: "Remove the user's most recent task log when they say it was a mistake.",
+      input_schema: { type: 'object', properties: { task_code: { type: 'string', description: 'Only if the user names which task.' } } },
+    },
+    {
+      name: 'ask_clarifying_question',
+      description: 'Ask ONE short question when the message is about the checklist or equipment but is ambiguous (e.g. two items match). Do not guess.',
+      input_schema: { type: 'object', properties: { question: { type: 'string' } }, required: ['question'] },
+    },
+    {
+      name: 'not_task_related',
+      description: 'The message is not about the department checklist or equipment list (clinical question, case narrative, protocol, policy, general chat).',
+      input_schema: { type: 'object', properties: {} },
+    },
+  ]
+}
+
+function buildSystem(state: GroupState, today: string, now: Date, userName: string, userEmail: string, recent: string): string {
+  const taskLines = [...state.tasks]
+    .sort((a, b) => a.sort_order - b.sort_order)
+    .map(t => {
+      const st = taskStatus(t, state.lastDone[t.id] || null, today)
+      const status = st.kind === 'done' ? `done ${st.doneOn === today ? 'today' : shortDay(st.doneOn)} by ${st.doneBy}`
+        : st.kind === 'overdue' ? `overdue ${st.days} day(s)`
+        : st.kind === 'due' ? 'due now' : 'not due today'
+      return `${t.task_code} · ${t.name} · ${t.frequency} · ${t.due_rule} · ${status}${t.details ? ` · ${t.details}` : ''}`
+    }).join('\n')
+  const eqLines = state.equipment
+    .map((e, i) => `E${i + 1} · ${e.location} · ${e.item} · tag ${e.tag || '—'} · exp ${e.expiration_date || '—'}`)
+    .join('\n')
+  const weekdayName = new Intl.DateTimeFormat('en-US', { timeZone: DEPT_TZ, weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }).format(now)
+
+  return `You are COR's daily task assistant for a cardiovascular perfusion department. Today is ${weekdayName}, ${localTime(now)} (${today}, ${DEPT_TZ}). Yesterday was ${addDays(today, -1)}.
+The user is ${userName} (${userEmail || 'no email'}).
+
+Your only job: work out what the user's LATEST message wants with the department's daily task checklist or the equipment expiration list, and call the matching tool(s). You can call several tools if the message has several parts.
+
+Call not_task_related for anything else — clinical questions, case narratives, protocols, policies, general chat. A clinical narrative is NOT a checklist report: "I checked the circuit and there's air in the venous line" → not_task_related.
+
+- mark_tasks_done only when the user clearly says a task below was completed ("D-03 done", "checked the carts", "Anderson did the trash", "stock is done"). Use only codes from the list. If they say someone else did it, put that name in done_by. If they give a time or day other than now ("at 7", "yesterday"), set completed_at_local.
+- update_equipment when the user reports a new tag, a new expiration date, or a swap, or pastes an equipment list. Match an existing item by its ref when they mean an item already on the list; leave ref out only for a genuinely new item. Include only the fields they gave.
+- If two items or tasks could match, call ask_clarifying_question instead of guessing.
+- get_todays_list for requests to see what's due, left, overdue, or expiring. show_equipment to look up tags or expirations. undo_last when they say the last log was a mistake.
+
+CHECKLIST TASKS (code · name · frequency · when due · status):
+${taskLines || '(none set up)'}
+
+EQUIPMENT (ref · location · item · tag · expires):
+${eqLines || '(empty — a pasted equipment list should be added as new items)'}
+
+RECENT CONVERSATION (for short follow-ups like "cart 2" or "yes"):
+${recent || '(none)'}`
+}
+
+function recentText(messages: any[]): string {
+  return messages.slice(-4)
+    .map(m => `${m.role === 'user' ? 'User' : 'COR'}: ${String(m.content || '').replace(TASK_MARKER, '').slice(0, 1200)}`)
+    .join('\n')
+}
+
+// ── Entry point ────────────────────────────────────────────────
+export interface TaskMessageInput {
+  anthropic: Anthropic
+  message: string
+  messages: any[]
+  groupId: string
+  userId?: string | null
+  userEmail?: string | null
+}
+
+/** Returns the reply text (ending in TASK_MARKER), or null when the message isn't for the task assistant. */
+export async function handleTaskMessage(input: TaskMessageInput): Promise<string | null> {
+  const { anthropic, message, messages, groupId, userId, userEmail } = input
+  if (!groupId || !message || !looksLikeTaskMessage(message, messages)) return null
+  const tag = (s: string) => `${s}${TASK_MARKER}`
+
+  try {
+    // Fast path: today's list
+    if (isTodayListRequest(message)) {
+      const { text } = await getTodayList(groupId)
+      return tag(text)
+    }
+
+    const state = await loadGroupState(groupId)
+    if (!state.tasks.length && !state.equipment.length) {
+      // This department doesn't use the task assistant — let explicit checklist requests know, otherwise stay out of the way.
+      return LIST_RE.test(message) || parseQuickDone(message) ? tag(NOT_SET_UP) : null
+    }
+    const userName = await resolveName(userId, userEmail)
+
+    // Fast path: "D-03 done"
+    const quick = parseQuickDone(message)
+    if (quick && quick.every(c => state.tasks.some(t => t.task_code.toUpperCase() === c))) {
+      return tag(await markTasksDone({ groupId, taskCodes: quick, doneByName: userName, doneByUserId: userId, loggedByEmail: userEmail }))
+    }
+
+    // Claude decides
+    const now = new Date()
+    const today = localDate(now)
+    const codes = state.tasks.map(t => t.task_code)
+    const res = await anthropic.messages.create({
+      model: 'claude-sonnet-4-6',
+      max_tokens: 4096,
+      system: buildSystem(state, today, now, userName, userEmail || '', recentText(messages)),
+      tools: buildTools(codes.length ? codes : ['NONE']),
+      tool_choice: { type: 'any' },
+      messages: [{ role: 'user', content: message }],
+    })
+
+    const calls = res.content.filter((b): b is Anthropic.Messages.ToolUseBlock => b.type === 'tool_use')
+    const real = calls.filter(c => c.name !== 'not_task_related')
+    if (!real.length) return null
+
+    const parts: string[] = []
+    for (const call of real) {
+      const args: any = call.input || {}
+      switch (call.name) {
+        case 'get_todays_list': {
+          parts.push((await getTodayList(groupId)).text)
+          break
+        }
+        case 'mark_tasks_done': {
+          let completedAt: Date | undefined
+          if (args.completed_at_local) {
+            const d = zonedToUtc(String(args.completed_at_local))
+            if (d) completedAt = d
+          }
+          const doneBy = args.done_by && String(args.done_by).trim() ? String(args.done_by).trim() : userName
+          parts.push(await markTasksDone({
+            groupId, taskCodes: (args.task_codes || []).map(String), doneByName: doneBy,
+            doneByUserId: doneBy === userName ? userId : null, loggedByEmail: userEmail,
+            completedAt, note: args.note ? String(args.note) : null,
+          }))
+          break
+        }
+        case 'update_equipment': {
+          const changes: EquipmentChange[] = (args.changes || []).map((c: any) => {
+            const idx = typeof c.ref === 'string' ? Number(c.ref.replace(/\D/g, '')) - 1 : -1
+            const existing = idx >= 0 ? state.equipment[idx] : undefined
+            return {
+              id: existing?.id || null,
+              location: c.location ? String(c.location) : existing?.location || null,
+              item: c.item ? String(c.item) : existing?.item || null,
+              tag: c.tag != null ? String(c.tag).trim() : null,
+              expiration_date: c.expiration_date ? String(c.expiration_date) : null, // bad dates are reported back by updateEquipment
+              notes: c.notes ? String(c.notes) : null,
+            }
+          })
+          parts.push(changes.length ? await updateEquipment(groupId, changes, userName) : 'I didn\'t catch which item or what changed. Try: "ECMO 2 oxygenator swapped, tag 5520, exp 6/30/27".')
+          break
+        }
+        case 'show_equipment': {
+          parts.push(formatEquipment(state.equipment, args.search ? String(args.search) : null, today))
+          break
+        }
+        case 'undo_last': {
+          parts.push(await undoLastCompletion(groupId, userEmail, args.task_code ? String(args.task_code) : null))
+          break
+        }
+        case 'ask_clarifying_question': {
+          parts.push(String(args.question || 'Which one did you mean?'))
+          break
+        }
+      }
+    }
+    return parts.length ? tag(parts.join('\n\n')) : null
+  } catch (e: any) {
+    if (e instanceof TaskSetupError) return tag(e.message)
+    console.error('[task assistant]', e)
+    // A clear checklist request shouldn't silently turn into a clinical answer
+    if (isTodayListRequest(message) || parseQuickDone(message)) return tag("I couldn't reach the task list just now. Please try again in a moment.")
+    return null
+  }
+}

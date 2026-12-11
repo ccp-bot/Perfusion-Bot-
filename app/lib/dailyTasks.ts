@@ -1,0 +1,611 @@
+// COR Daily Task Assistant — scheduling logic, database access, and the three bot actions:
+//   1. getTodayList      — daily tasks, weekly/quarterly due today, overdue (days), equipment expiring ≤ 30 days
+//   2. markTasksDone     — log who did a task and when
+//   3. updateEquipment   — new tag / new expiration date when an item is swapped (or add a new item)
+// plus undoLastCompletion for "oops, wrong one".
+//
+// All "dates" here are plain 'YYYY-MM-DD' strings in the DEPARTMENT's timezone (Vercel runs in UTC,
+// so "today" must be worked out in Pacific time, not server time).
+
+import { createClient } from '@supabase/supabase-js'
+
+export const DEPT_TZ = process.env.DEPT_TIMEZONE || 'America/Los_Angeles'
+export const EXPIRY_WINDOW_DAYS = 30
+const LOOKBACK_DAYS = 400 // how far back we look for missed occurrences (covers a full quarterly cycle)
+
+// Service-role client: the three task tables have row-level security on with no public policies,
+// so only the server (with SUPABASE_SERVICE_ROLE_KEY) can read or write them.
+export const hasServiceKey = !!process.env.SUPABASE_SERVICE_ROLE_KEY
+export const tasksDb = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+  { auth: { autoRefreshToken: false, persistSession: false } }
+)
+
+// ── Types ──────────────────────────────────────────────────────
+export type Frequency = 'daily' | 'weekly' | 'quarterly'
+
+export interface Task {
+  id: string
+  group_id: string
+  task_code: string
+  name: string
+  frequency: Frequency
+  due_rule: string
+  weekdays: number[] // daily: days it applies · weekly: due day(s). 0 = Sun … 6 = Sat
+  months: number[]   // quarterly: months whose first full week it is due (1 = Jan)
+  details: string | null
+  sort_order: number
+  active: boolean
+  start_date: string
+}
+
+export interface LastDone {
+  task_id: string
+  completed_at: string
+  completed_on: string
+  done_by_name: string
+}
+
+export interface Equipment {
+  id: string
+  location: string
+  item: string
+  tag: string | null
+  expiration_date: string | null
+  notes: string | null
+  updated_by: string | null
+  updated_at: string | null
+}
+
+export interface Occurrence {
+  countFrom: string // earliest completion date that counts toward this occurrence
+  start: string     // first day it shows as due
+  end: string       // last day before it becomes overdue
+}
+
+export type TaskStatus =
+  | { kind: 'done'; doneOn: string; doneAt: string; doneBy: string; current: Occurrence }
+  | { kind: 'due'; occ: Occurrence }
+  | { kind: 'overdue'; occ: Occurrence; days: number }
+  | { kind: 'not_due' }
+
+// ── Date helpers ───────────────────────────────────────────────
+const WD_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const WD_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+/** 'YYYY-MM-DD' of an instant, in the department timezone. */
+export function localDate(d: Date, tz = DEPT_TZ): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
+}
+/** '7:04 AM' of an instant, in the department timezone. */
+export function localTime(d: Date, tz = DEPT_TZ): string {
+  return new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' }).format(d)
+}
+function noonUTC(s: string): Date { return new Date(s + 'T12:00:00Z') }
+export function addDays(s: string, n: number): string {
+  const d = noonUTC(s)
+  d.setUTCDate(d.getUTCDate() + n)
+  return d.toISOString().slice(0, 10)
+}
+/** a − b, in whole days. */
+export function diffDays(a: string, b: string): number {
+  return Math.round((noonUTC(a).getTime() - noonUTC(b).getTime()) / 86400000)
+}
+export function weekday(s: string): number { return noonUTC(s).getUTCDay() }
+export function isValidDate(s: any): s is string {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false
+  const d = noonUTC(s)
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s
+}
+/** 'Tue 12/8' */
+export function shortDay(s: string): string {
+  const [, m, d] = s.split('-').map(Number)
+  return `${WD_SHORT[weekday(s)]} ${m}/${d}`
+}
+/** '12/08/2026' — same style as the rest of COR. */
+export function mdy(s: string): string {
+  const [y, m, d] = s.split('-')
+  return `${m}/${d}/${y}`
+}
+function pad2(n: number): string { return String(n).padStart(2, '0') }
+function maxDate(a: string, b: string): string { return a > b ? a : b }
+
+/** Minutes the timezone is ahead of UTC at a given instant (e.g. −480 for PST). */
+function tzOffsetMinutes(at: Date, tz: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  }).formatToParts(at)
+  const get = (t: string) => Number(parts.find(p => p.type === t)?.value)
+  const asUTC = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'))
+  return Math.round((asUTC - at.getTime()) / 60000)
+}
+/** 'YYYY-MM-DDTHH:MM' wall-clock time in the department → real instant. */
+export function zonedToUtc(local: string, tz = DEPT_TZ): Date | null {
+  const m = local.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{1,2}):(\d{2}))?/)
+  if (!m) return null
+  const guess = Date.UTC(+m[1], +m[2] - 1, +m[3], m[4] ? +m[4] : 12, m[5] ? +m[5] : 0)
+  const off1 = tzOffsetMinutes(new Date(guess), tz)
+  let ts = guess - off1 * 60000
+  const off2 = tzOffsetMinutes(new Date(ts), tz)
+  if (off2 !== off1) ts = guess - off2 * 60000
+  const out = new Date(ts)
+  return isNaN(out.getTime()) ? null : out
+}
+
+// ── Due-date rules ─────────────────────────────────────────────
+// daily     — due each day in `weekdays`. Not done that day → overdue from the next day.
+// weekly    — due on its weekday(s). Done any earlier day that same Mon–Sun week also counts
+//             (QCs run Monday cover Tuesday). Not done → overdue from the day after.
+// quarterly — due the first FULL Monday–Sunday week of each month in `months`
+//             (first Monday on or after the 1st). Done any time from the 1st of that month counts.
+//             Shows every day of that week until done; overdue from the following Monday.
+// One completion clears the backlog: if carts weren't checked Tue or Wed, checking them Thu clears both.
+
+/** First Monday on or after the 1st of the month. */
+export function firstFullWeekStart(year: number, month: number): string {
+  const first = `${year}-${pad2(month)}-01`
+  const wd = weekday(first)
+  return addDays(first, (8 - wd) % 7) // Mon → +0, Tue → +6, Sun → +1
+}
+function mondayOf(s: string): string { return addDays(s, -((weekday(s) + 6) % 7)) }
+
+/** Every occurrence of a task whose window overlaps [from, to], oldest first. */
+export function occurrencesBetween(task: Pick<Task, 'frequency' | 'weekdays' | 'months'>, from: string, to: string): Occurrence[] {
+  const out: Occurrence[] = []
+  if (from > to) return out
+  const days = new Set(task.weekdays && task.weekdays.length ? task.weekdays : [0, 1, 2, 3, 4, 5, 6])
+
+  if (task.frequency === 'quarterly') {
+    const months = task.months && task.months.length ? task.months : [1, 4, 7, 10]
+    const y0 = Number(from.slice(0, 4)) - 1
+    const y1 = Number(to.slice(0, 4))
+    for (let y = y0; y <= y1; y++) {
+      for (const m of [...months].sort((a, b) => a - b)) {
+        const start = firstFullWeekStart(y, m)
+        const end = addDays(start, 6)
+        if (end >= from && start <= to) out.push({ countFrom: `${y}-${pad2(m)}-01`, start, end })
+      }
+    }
+    return out
+  }
+
+  for (let d = from; d <= to; d = addDays(d, 1)) {
+    if (!days.has(weekday(d))) continue
+    if (task.frequency === 'daily') {
+      out.push({ countFrom: d, start: d, end: d })
+    } else {
+      // weekly: count completions from the Monday of this week, or the day after an earlier due day this week
+      const monday = mondayOf(d)
+      let countFrom = d
+      while (countFrom > monday && !days.has(weekday(addDays(countFrom, -1)))) countFrom = addDays(countFrom, -1)
+      out.push({ countFrom, start: d, end: d })
+    }
+  }
+  return out
+}
+
+/** Where a task stands today, given its most recent completion. */
+export function taskStatus(task: Task, last: LastDone | null, today: string): TaskStatus {
+  const from = maxDate(task.start_date || today, addDays(today, -LOOKBACK_DAYS))
+  const occs = occurrencesBetween(task, from, today)
+  const L = last?.completed_on || null
+  const unsatisfied = occs.filter(o => !L || L < o.countFrom)
+
+  if (unsatisfied.length === 0) {
+    const current = occs.find(o => o.start <= today && today <= o.end)
+    if (current && last) {
+      return { kind: 'done', doneOn: last.completed_on, doneAt: last.completed_at, doneBy: last.done_by_name, current }
+    }
+    return { kind: 'not_due' }
+  }
+  const first = unsatisfied[0]
+  if (first.end < today) return { kind: 'overdue', occ: first, days: diffDays(today, first.end) }
+  return { kind: 'due', occ: first }
+}
+
+/** Next date (after today) a task comes due — used in replies like "next due Fri 12/18". */
+export function nextDue(task: Task, today: string): string | null {
+  const next = occurrencesBetween(task, addDays(today, 1), addDays(today, 400)).find(o => o.start > today)
+  return next ? next.start : null
+}
+
+// ── Today's list ───────────────────────────────────────────────
+export interface ListEntry { task: Task; status: TaskStatus; last: LastDone | null }
+export interface ExpiringEntry { eq: Equipment; daysLeft: number }
+export interface TodayList {
+  today: string
+  daily: ListEntry[]
+  dueToday: ListEntry[]
+  overdue: ListEntry[]
+  expiring: ExpiringEntry[]
+}
+
+export function buildTodayList(tasks: Task[], lastDone: Record<string, LastDone>, equipment: Equipment[], today: string): TodayList {
+  const active = tasks.filter(t => t.active).sort((a, b) => a.sort_order - b.sort_order || a.task_code.localeCompare(b.task_code))
+  const entries: ListEntry[] = active.map(task => {
+    const last = lastDone[task.id] || null
+    return { task, last, status: taskStatus(task, last, today) }
+  })
+
+  // 1. Every daily task scheduled today (or still outstanding from an earlier day)
+  const daily = entries.filter(e => e.task.frequency === 'daily' && e.status.kind !== 'not_due')
+  // 2. Weekly / quarterly due today (or this week, for quarterly) — open, or finished today
+  const dueToday = entries.filter(e =>
+    e.task.frequency !== 'daily' && (
+      e.status.kind === 'due' ||
+      (e.status.kind === 'overdue' && occurrencesBetween(e.task, today, today).some(o => o.start <= today && today <= o.end)) ||
+      (e.status.kind === 'done' && e.status.doneOn === today)
+    ))
+  // 3. Anything not done since it was due — most days overdue first
+  const overdue = entries
+    .filter(e => e.status.kind === 'overdue')
+    .sort((a, b) => (b.status as any).days - (a.status as any).days)
+  // 4. Equipment expiring within 30 days (already-expired included) — soonest first
+  const expiring = equipment
+    .filter(eq => isValidDate(eq.expiration_date) && diffDays(eq.expiration_date!, today) <= EXPIRY_WINDOW_DAYS)
+    .map(eq => ({ eq, daysLeft: diffDays(eq.expiration_date!, today) }))
+    .sort((a, b) => a.daysLeft - b.daysLeft || a.eq.location.localeCompare(b.eq.location) || a.eq.item.localeCompare(b.eq.item))
+
+  return { today, daily, dueToday, overdue, expiring }
+}
+
+/** Tasks still open today, for "still to do" lines after logging something. */
+export function openItems(list: TodayList): ListEntry[] {
+  const seen = new Set<string>()
+  const out: ListEntry[] = []
+  for (const e of [...list.overdue, ...list.daily, ...list.dueToday]) {
+    if (e.status.kind === 'done' || e.status.kind === 'not_due' || seen.has(e.task.id)) continue
+    seen.add(e.task.id)
+    out.push(e)
+  }
+  return out.sort((a, b) => a.task.sort_order - b.task.sort_order || a.task.task_code.localeCompare(b.task.task_code))
+}
+
+// ── Formatting (COR style: bold lead-ins + hyphen bullets, no headers/tables/emojis) ──
+function taskLabel(t: Task): string { return `${t.task_code} ${t.name}` }
+function plural(n: number, word: string): string { return `${n} ${word}${n === 1 ? '' : 's'}` }
+
+export function equipmentLine(eq: Equipment): string {
+  const bits = [eq.location, eq.item].filter(Boolean).join(' · ')
+  const tag = eq.tag ? ` · tag ${eq.tag}` : ''
+  const exp = eq.expiration_date ? ` (exp ${mdy(eq.expiration_date)})` : ''
+  return `${bits}${tag}${exp}`
+}
+
+export function expiryPhrase(daysLeft: number): string {
+  if (daysLeft < 0) return `**EXPIRED ${plural(-daysLeft, 'day')} ago**`
+  if (daysLeft === 0) return '**Expires today**'
+  if (daysLeft === 1) return '**1 day**'
+  return daysLeft <= 7 ? `**${daysLeft} days**` : `${daysLeft} days`
+}
+
+function overdueDetail(e: ListEntry): string {
+  const st = e.status as Extract<TaskStatus, { kind: 'overdue' }>
+  const lastBit = e.last ? `last done ${shortDay(e.last.completed_on)}` : 'never logged'
+  if (e.task.frequency === 'daily') return lastBit
+  if (e.task.frequency === 'quarterly') return `due week of ${shortDay(st.occ.start)} · ${lastBit}`
+  return `due ${shortDay(st.occ.start)} · ${lastBit}`
+}
+
+export function formatTodayList(list: TodayList): string {
+  const { today } = list
+  const lines: string[] = []
+  const [, , d] = today.split('-').map(Number)
+  const m = Number(today.slice(5, 7))
+  lines.push(`**${WD_LONG[weekday(today)]} ${m}/${d} — today's checklist**`)
+  lines.push('')
+
+  // 1. Daily
+  const doneCount = list.daily.filter(e => e.status.kind === 'done').length
+  if (list.daily.length) {
+    lines.push(`**Daily** · ${doneCount} of ${list.daily.length} done`)
+    for (const e of list.daily) {
+      if (e.status.kind === 'done') {
+        lines.push(`- ✓ ${taskLabel(e.task)} — ${e.status.doneBy}, ${localTime(new Date(e.status.doneAt))}`)
+      } else if (e.status.kind === 'overdue') {
+        lines.push(`- ${taskLabel(e.task)} — **overdue**`)
+      } else {
+        lines.push(`- ${taskLabel(e.task)}`)
+      }
+    }
+  } else {
+    lines.push('**Daily** · none scheduled today')
+  }
+  lines.push('')
+
+  // 2. Weekly / quarterly due today
+  lines.push('**Weekly and quarterly due today**')
+  if (list.dueToday.length) {
+    for (const e of list.dueToday) {
+      if (e.status.kind === 'done') {
+        lines.push(`- ✓ ${taskLabel(e.task)} — ${e.status.doneBy}, ${localTime(new Date(e.status.doneAt))}`)
+      } else if (e.task.frequency === 'quarterly') {
+        const occ = (e.status as any).occ as Occurrence
+        const end = e.status.kind === 'due' ? occ.end : occurrencesBetween(e.task, today, today)[0]?.end || occ.end
+        lines.push(`- ${taskLabel(e.task)} — due this week, by ${shortDay(end)}`)
+      } else {
+        lines.push(`- ${taskLabel(e.task)} (${e.task.due_rule})`)
+      }
+    }
+  } else {
+    lines.push('- Nothing weekly or quarterly due today')
+  }
+  lines.push('')
+
+  // 3. Overdue
+  lines.push('**Overdue**')
+  if (list.overdue.length) {
+    for (const e of list.overdue) {
+      const days = (e.status as any).days as number
+      lines.push(`- ${taskLabel(e.task)} — **${plural(days, 'day')} overdue** (${overdueDetail(e)})`)
+    }
+  } else {
+    lines.push('- Nothing overdue')
+  }
+  lines.push('')
+
+  // 4. Expiring equipment
+  lines.push(`**Equipment expiring in the next ${EXPIRY_WINDOW_DAYS} days**`)
+  if (list.expiring.length) {
+    for (const x of list.expiring) lines.push(`- ${expiryPhrase(x.daysLeft)} — ${equipmentLine(x.eq)}`)
+  } else {
+    lines.push(`- Nothing expiring in the next ${EXPIRY_WINDOW_DAYS} days`)
+  }
+  lines.push('')
+  lines.push('Tell me when something is done ("D-03 done", "checked the carts") or when an item is swapped ("ECMO 2 oxygenator swapped, tag 5520, exp 6/30/27").')
+  return lines.join('\n')
+}
+
+// ── Database ───────────────────────────────────────────────────
+export class TaskSetupError extends Error {}
+
+function setupCheck(error: any) {
+  if (!error) return
+  const msg = String(error.message || error)
+  if (error.code === '42P01' || error.code === 'PGRST205' || /does not exist|could not find the table/i.test(msg)) {
+    throw new TaskSetupError('The daily task tables are not in the database yet. Run supabase-daily-tasks.sql in the Supabase SQL Editor.')
+  }
+  throw new Error(msg)
+}
+
+export interface GroupState { tasks: Task[]; lastDone: Record<string, LastDone>; equipment: Equipment[] }
+
+export async function loadGroupState(groupId: string): Promise<GroupState> {
+  if (!hasServiceKey) {
+    throw new TaskSetupError('Daily tasks need the SUPABASE_SERVICE_ROLE_KEY environment variable in Vercel (Project → Settings → Environment Variables), then a redeploy.')
+  }
+  const [t, l, e] = await Promise.all([
+    tasksDb.from('daily_tasks').select('*').eq('group_id', groupId).eq('active', true),
+    tasksDb.from('task_last_done').select('task_id, completed_at, completed_on, done_by_name').eq('group_id', groupId),
+    tasksDb.from('equipment_items').select('*').eq('group_id', groupId).order('location').order('item').limit(1000),
+  ])
+  setupCheck(t.error); setupCheck(l.error); setupCheck(e.error)
+  const lastDone: Record<string, LastDone> = {}
+  for (const r of (l.data || []) as LastDone[]) lastDone[r.task_id] = r
+  return { tasks: (t.data || []) as Task[], lastDone, equipment: (e.data || []) as Equipment[] }
+}
+
+/** Action 1 — today's list. */
+export async function getTodayList(groupId: string, now = new Date()) {
+  const state = await loadGroupState(groupId)
+  const today = localDate(now)
+  const list = buildTodayList(state.tasks, state.lastDone, state.equipment, today)
+  return { state, list, text: state.tasks.length || state.equipment.length ? formatTodayList(list) : NOT_SET_UP }
+}
+
+export const NOT_SET_UP = 'No daily tasks are set up for this department yet. An admin can add them by running supabase-daily-tasks.sql in the Supabase SQL Editor.'
+
+/** Display name for the person logging: their COR profile name, else the part of the email before @. */
+export async function resolveName(userId?: string | null, email?: string | null): Promise<string> {
+  if (userId) {
+    try {
+      const { data } = await tasksDb.from('profiles').select('display_name').eq('user_id', userId).maybeSingle()
+      if (data?.display_name) return data.display_name
+    } catch { /* fall through */ }
+  }
+  const raw = (email || '').split('@')[0] || 'Unknown'
+  return raw.charAt(0).toUpperCase() + raw.slice(1)
+}
+
+export interface MarkDoneInput {
+  groupId: string
+  taskCodes: string[]
+  doneByName: string        // who did it
+  doneByUserId?: string | null
+  loggedByEmail?: string | null
+  completedAt?: Date        // default: now
+  note?: string | null
+}
+
+/** Action 2 — mark task(s) done. Returns a ready-to-send reply. */
+export async function markTasksDone(input: MarkDoneInput, now = new Date()): Promise<string> {
+  const state = await loadGroupState(input.groupId)
+  const byCode: Record<string, Task> = {}
+  for (const t of state.tasks) byCode[t.task_code.toUpperCase()] = t
+
+  const when = input.completedAt || now
+  if (when.getTime() > now.getTime() + 5 * 60000) return "I can't log a task at a time that hasn't happened yet."
+  if (now.getTime() - when.getTime() > 14 * 86400000) return 'I can only log tasks from the last 14 days. Older entries need to be added by an admin in Supabase.'
+  const whenDay = localDate(when)
+
+  const unknown: string[] = []
+  const already: string[] = []
+  const rows: any[] = []
+  const logged: Task[] = []
+  for (const raw of input.taskCodes) {
+    const code = normalizeCode(raw)
+    const task = code ? byCode[code] : undefined
+    if (!task) { unknown.push(raw); continue }
+    if (logged.some(t => t.id === task.id)) continue
+    const last = state.lastDone[task.id]
+    if (last && last.completed_on === whenDay) {
+      already.push(`${taskLabel(task)} was already logged ${whenDay === localDate(now) ? 'today' : shortDay(whenDay)} by ${last.done_by_name} (${localTime(new Date(last.completed_at))})`)
+      continue
+    }
+    rows.push({
+      group_id: input.groupId, task_id: task.id, task_code: task.task_code,
+      completed_at: when.toISOString(), completed_on: whenDay,
+      done_by_name: input.doneByName, done_by_user_id: input.doneByUserId || null,
+      logged_by_email: input.loggedByEmail || null, note: input.note || null,
+    })
+    logged.push(task)
+  }
+
+  if (rows.length) {
+    const { error } = await tasksDb.from('task_completions').insert(rows)
+    setupCheck(error)
+  }
+
+  const out: string[] = []
+  if (logged.length) {
+    const whenText = whenDay === localDate(now) ? localTime(when) : `${shortDay(whenDay)} ${localTime(when)}`
+    out.push(`Logged ${logged.map(t => `**${taskLabel(t)}**`).join(', ')} — done by ${input.doneByName}, ${whenText}.`)
+    // Heads-up when a weekly/quarterly task wasn't due and this log won't count toward its next due date
+    for (const t of logged) {
+      if (t.frequency === 'daily') continue
+      const before = taskStatus(t, state.lastDone[t.id] || null, localDate(now))
+      if (before.kind === 'due' || before.kind === 'overdue') continue
+      const nd = nextDue(t, localDate(now))
+      const ndOcc = nd ? occurrencesBetween(t, nd, nd)[0] : null
+      if (nd && ndOcc && whenDay < ndOcc.countFrom) out.push(`${t.task_code} is next due ${shortDay(nd)}.`)
+    }
+  }
+  for (const a of already) out.push(`${a}.`)
+  if (unknown.length) {
+    const codes = state.tasks.map(t => t.task_code).join(', ')
+    out.push(`I don't have ${unknown.map(u => `"${u}"`).join(', ')} on the task list. Tasks are: ${codes}.`)
+  }
+
+  if (logged.length) {
+    const refreshed = await getTodayList(input.groupId, now)
+    const open = openItems(refreshed.list)
+    out.push('')
+    out.push(open.length
+      ? `Still open today: ${open.map(e => `${taskLabel(e.task)}${e.status.kind === 'overdue' ? ' (overdue)' : ''}`).join(', ')}.`
+      : "That's everything on today's list.")
+    out.push('Say "undo" if that was logged by mistake.')
+  }
+  return out.join('\n')
+}
+
+/** Undo — remove this person's most recent log (optionally for one task) from the last 24 hours. */
+export async function undoLastCompletion(groupId: string, loggedByEmail: string | null | undefined, taskCode?: string | null): Promise<string> {
+  if (!hasServiceKey) throw new TaskSetupError('Daily tasks need the SUPABASE_SERVICE_ROLE_KEY environment variable in Vercel.')
+  if (!loggedByEmail) return 'I can only undo entries you logged yourself.'
+  let q = tasksDb.from('task_completions')
+    .select('id, task_code, done_by_name, completed_at')
+    .eq('group_id', groupId)
+    .ilike('logged_by_email', loggedByEmail)
+    .gte('created_at', new Date(Date.now() - 86400000).toISOString())
+    .order('created_at', { ascending: false })
+    .limit(1)
+  const code = taskCode ? normalizeCode(taskCode) : null
+  if (code) q = q.eq('task_code', code)
+  const { data, error } = await q
+  setupCheck(error)
+  const row = (data || [])[0]
+  if (!row) return code ? `I don't see a ${code} entry you logged in the last 24 hours.` : "I don't see anything you logged in the last 24 hours."
+  const { error: delErr } = await tasksDb.from('task_completions').delete().eq('id', row.id)
+  setupCheck(delErr)
+  return `Removed the log for **${row.task_code}** (${row.done_by_name}, ${localTime(new Date(row.completed_at))}).`
+}
+
+export interface EquipmentChange {
+  id?: string | null          // existing row to update; omit to add a new item
+  location?: string | null
+  item?: string | null
+  tag?: string | null
+  expiration_date?: string | null
+  notes?: string | null
+}
+
+const norm = (s?: string | null) => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+
+/** Action 3 — update equipment (new tag / expiration when swapped) or add new items. */
+export async function updateEquipment(groupId: string, changes: EquipmentChange[], updatedBy: string): Promise<string> {
+  const state = await loadGroupState(groupId)
+  const byId: Record<string, Equipment> = {}
+  for (const e of state.equipment) byId[e.id] = e
+  const byKey: Record<string, Equipment> = {}
+  for (const e of state.equipment) byKey[`${norm(e.location)}|${norm(e.item)}`] = e
+
+  const updatedLines: string[] = []
+  const addedLines: string[] = []
+  const problems: string[] = []
+  const nowIso = new Date().toISOString()
+
+  for (const c of changes) {
+    if (c.expiration_date && !isValidDate(c.expiration_date)) {
+      problems.push(`"${c.expiration_date}" isn't a date I can use for ${[c.location, c.item].filter(Boolean).join(' · ') || 'that item'} — please give it as month/day/year.`)
+      continue
+    }
+    const existing = (c.id && byId[c.id]) || byKey[`${norm(c.location)}|${norm(c.item)}`]
+    if (existing) {
+      const patch: any = { updated_by: updatedBy, updated_at: nowIso }
+      const diffs: string[] = []
+      if (c.tag != null && c.tag !== '' && c.tag !== existing.tag) { patch.tag = c.tag; diffs.push(`tag ${existing.tag || '—'} → ${c.tag}`) }
+      if (c.expiration_date && c.expiration_date !== existing.expiration_date) {
+        patch.expiration_date = c.expiration_date
+        diffs.push(`exp ${existing.expiration_date ? mdy(existing.expiration_date) : '—'} → ${mdy(c.expiration_date)}`)
+      }
+      if (c.notes != null && c.notes !== '' && c.notes !== existing.notes) { patch.notes = c.notes; diffs.push('notes updated') }
+      if (!diffs.length) { updatedLines.push(`${existing.location} · ${existing.item} — no change (already tag ${existing.tag || '—'}, exp ${existing.expiration_date ? mdy(existing.expiration_date) : '—'})`); continue }
+      const { error } = await tasksDb.from('equipment_items').update(patch).eq('id', existing.id).eq('group_id', groupId)
+      setupCheck(error)
+      updatedLines.push(`${existing.location} · ${existing.item} — ${diffs.join('; ')}`)
+    } else {
+      if (!c.location || !c.item) { problems.push('To add a new item I need its location and what it is.'); continue }
+      const row = {
+        group_id: groupId, location: c.location.trim(), item: c.item.trim(),
+        tag: c.tag || null, expiration_date: c.expiration_date || null, notes: c.notes || null,
+        updated_by: updatedBy, updated_at: nowIso,
+      }
+      const { data, error } = await tasksDb.from('equipment_items').insert(row).select('*').single()
+      setupCheck(error)
+      if (data) byKey[`${norm(row.location)}|${norm(row.item)}`] = data as Equipment
+      addedLines.push(equipmentLine(row as any))
+    }
+  }
+
+  const out: string[] = []
+  if (updatedLines.length) {
+    out.push(updatedLines.length === 1 ? `Updated ${updatedLines[0]}.` : `**Updated ${updatedLines.length} items**`)
+    if (updatedLines.length > 1) for (const l of updatedLines.slice(0, 40)) out.push(`- ${l}`)
+  }
+  if (addedLines.length) {
+    if (out.length) out.push('')
+    out.push(addedLines.length === 1 ? `Added ${addedLines[0]} to the equipment list.` : `**Added ${addedLines.length} items to the equipment list**`)
+    if (addedLines.length > 1) for (const l of addedLines.slice(0, 60)) out.push(`- ${l}`)
+    if (addedLines.length > 60) out.push(`- …and ${addedLines.length - 60} more`)
+  }
+  for (const p of problems) out.push(p)
+  if (!out.length) out.push('Nothing to change.')
+  out.push(`Logged as ${updatedBy}.`)
+  return out.join('\n')
+}
+
+/** Look up equipment (all, or matching a word like "ECMO 2" / "oxygenator"). */
+export function formatEquipment(equipment: Equipment[], search?: string | null, today = localDate(new Date())): string {
+  const words = norm(search).split(' ').filter(Boolean)
+  const rows = equipment
+    .filter(e => !words.length || words.every(w => norm(`${e.location} ${e.item} ${e.tag || ''}`).includes(w)))
+    .sort((a, b) => a.location.localeCompare(b.location) || a.item.localeCompare(b.item))
+  if (!equipment.length) return 'The equipment list is empty. Paste your equipment check (location, item, tag, expiration) and I\'ll load it.'
+  if (!rows.length) return `Nothing on the equipment list matches "${search}".`
+  const out = [`**Equipment${words.length ? ` matching "${search}"` : ''}** · ${plural(rows.length, 'item')}`]
+  for (const e of rows.slice(0, 80)) {
+    const d = e.expiration_date ? diffDays(e.expiration_date, today) : null
+    const flag = d == null ? '' : d < 0 ? ' — **EXPIRED**' : d <= EXPIRY_WINDOW_DAYS ? ` — ${d === 0 ? '**expires today**' : `expires in ${plural(d, 'day')}`}` : ''
+    out.push(`- ${equipmentLine(e)}${flag}`)
+  }
+  if (rows.length > 80) out.push(`- …and ${rows.length - 80} more — narrow it down (e.g. "show ECMO equipment")`)
+  return out.join('\n')
+}
+
+/** 'd3', 'D 03', 'w-1' → 'D-03', 'W-01'. */
+export function normalizeCode(raw: string): string | null {
+  const m = String(raw).trim().match(/^([DWQ])\s*-?\s*0*(\d{1,2})$/i)
+  return m ? `${m[1].toUpperCase()}-${pad2(Number(m[2]))}` : null
+}

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import OpenAI from 'openai'
 import Anthropic from '@anthropic-ai/sdk'
+import { handleTaskMessage } from '../../lib/taskAssistant'
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -206,6 +207,17 @@ Return only the summary, no preamble.`
       savePreview: true,
       summary
     })
+  }
+
+  // ── DAILY TASK ASSISTANT ───────────────────────────────────
+  // "What do I need to do today?", "D-03 done", "checked the carts", "ECMO 2 oxygenator swapped, tag 5520, exp 6/30/27".
+  // Hospital groups only. Logic lives in app/lib/taskAssistant.ts + app/lib/dailyTasks.ts.
+  // Anything that turns out not to be about the checklist returns null and falls through to normal chat.
+  if (groupId && !whatsappMode && !caseLogMode) {
+    try {
+      const taskReply = await handleTaskMessage({ anthropic, message, messages: messages || [], groupId, userId, userEmail })
+      if (taskReply) return NextResponse.json({ answer: taskReply, usedDocs: [] })
+    } catch (e) { console.error('[task assistant]', e) /* never block normal chat */ }
   }
 
   // ── FREE-TIER DAILY USAGE LIMIT ────────────────────────────

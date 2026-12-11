@@ -19,6 +19,10 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
 - app/api/chat/route.ts — RAG pipeline (embed question → search Supabase → Claude)
 - app/api/logbook/route.ts — logbook/knowledge base CRUD
 - app/api/history/route.ts — conversation history CRUD
+- app/api/daily-tasks/route.ts — Daily Task Assistant API (GET today's list; POST complete / equipment / undo)
+- app/lib/dailyTasks.ts — Daily Task Assistant: due/overdue rules, today's list, mark done, equipment updates
+- app/lib/taskAssistant.ts — Daily Task Assistant chat side: screens messages, fast paths, Claude tool calls
+- supabase-daily-tasks.sql — tables + UC Davis task list for the Daily Task Assistant (run once in SQL Editor)
 - app/lib/supabase.ts — Supabase client
 - app/layout.tsx — root layout (dark background #080b12)
 - public/ — all images, GIFs, videos, icons
@@ -28,6 +32,11 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
 - documents — RAG knowledge base with pgvector embeddings
 - logbook — saved knowledge entries by category (Protocol, Case Note, Equipment, Policy, Logbook)
 - conversations — conversation history (auto-saves, 7-day expiry, pinnable)
+- daily_tasks — department task list per group (task_code, name, frequency daily/weekly/quarterly, due_rule, weekdays, months)
+- task_completions — completion log (task, completed_at, completed_on = Pacific date, done_by_name, logged_by_email)
+- equipment_items — equipment per group (location, item, tag, expiration_date, updated_by)
+- task_last_done — view: latest completion per task
+  (these three tables have RLS on with no policies — only the server, via SUPABASE_SERVICE_ROLE_KEY, can read/write)
 
 ## UI Design
 - Color scheme: dark navy #080b12, sidebar #0d1117, red accent #e63946
@@ -67,12 +76,21 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
 - File attachments: + button opens file picker for images/videos
 - Save to knowledge base: COR generates summary, user picks category
 - RAG pipeline: embed question → search Supabase → Claude responds with context
+- Daily Task Assistant (in chat, hospital groups only): "What do I need to do today?" lists daily tasks,
+  weekly/quarterly due today, overdue tasks with days overdue, and equipment expiring in 30 days.
+  "D-03 done" / "checked the carts" logs who + when. "ECMO 2 oxygenator swapped, tag 5520, exp 6/30/27"
+  updates equipment; a pasted equipment list is loaded as new items. "undo" removes your last log.
+  Due rules: daily = each day in weekdays; weekly = its day (done earlier that Mon–Sun week counts);
+  quarterly = first full Mon–Sun week of Jan/Apr/Jul/Oct (done from the 1st counts). One completion clears a backlog.
+  Branch sits in app/api/chat/route.ts before the free-tier check; non-task messages fall through untouched.
 
 ## Environment Variables (in .env.local and Vercel)
 - NEXT_PUBLIC_SUPABASE_URL=https://sqnosvhrvctucmvrogev.supabase.co
 - NEXT_PUBLIC_SUPABASE_ANON_KEY
 - OPENAI_API_KEY
 - ANTHROPIC_API_KEY
+- SUPABASE_SERVICE_ROLE_KEY (server only — required for the Daily Task Assistant, usage limits, checklist uploads)
+- DEPT_TIMEZONE (optional, default America/Los_Angeles — what "today" means for daily tasks)
 
 ## Key Development Rules
 - Always provide COMPLETE file replacements, never partial edits
