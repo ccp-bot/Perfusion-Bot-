@@ -12,8 +12,8 @@
 import Anthropic from '@anthropic-ai/sdk'
 import {
   DEPT_TZ, localDate, localTime, addDays, zonedToUtc, normalizeCode, shortDay,
-  getTodayList, loadGroupState, markTasksDone, updateEquipment, undoLastCompletion, resolveName,
-  formatEquipment, taskStatus, TaskSetupError, NOT_SET_UP, type GroupState, type EquipmentChange,
+  getTodayList, getChecklist, loadGroupState, markTasksDone, updateEquipment, undoLastCompletion, resolveName,
+  formatEquipment, taskStatus, TaskSetupError, NOT_SET_UP, type GroupState, type EquipmentChange, type CardData,
 } from './dailyTasks'
 
 export const TASK_MARKER = '⁣' // invisible separator — tags task-assistant replies in chat history
@@ -198,18 +198,24 @@ export interface TaskMessageInput {
   userEmail?: string | null
 }
 
-/** Returns the reply text (ending in TASK_MARKER), or null when the message isn't for the task assistant. */
-export async function handleTaskMessage(input: TaskMessageInput): Promise<string | null> {
+export interface TaskReply {
+  text: string            // ends in TASK_MARKER; also what's saved in history
+  card?: CardData         // set when the reply is today's checklist → the chat shows the tap-to-check card
+}
+
+/** Returns the reply, or null when the message isn't for the task assistant. */
+export async function handleTaskMessage(input: TaskMessageInput): Promise<TaskReply | null> {
   const { anthropic, message, messages, groupId, userId, userEmail } = input
   if (!groupId || !message || !looksLikeTaskMessage(message, messages)) return null
-  const tag = (s: string) => `${s}${TASK_MARKER}`
+  const tag = (s: string): TaskReply => ({ text: `${s}${TASK_MARKER}` })
+  const checklist = async (): Promise<TaskReply> => {
+    const { card, text } = await getChecklist(groupId, userEmail)
+    return card.setUp ? { text: `${text}${TASK_MARKER}`, card } : tag(text)
+  }
 
   try {
     // Fast path: today's list
-    if (isTodayListRequest(message)) {
-      const { text } = await getTodayList(groupId)
-      return tag(text)
-    }
+    if (isTodayListRequest(message)) return await checklist()
 
     const state = await loadGroupState(groupId)
     if (!state.tasks.length && !state.equipment.length) {
@@ -240,6 +246,7 @@ export async function handleTaskMessage(input: TaskMessageInput): Promise<string
     const calls = res.content.filter((b): b is Anthropic.Messages.ToolUseBlock => b.type === 'tool_use')
     const real = calls.filter(c => c.name !== 'not_task_related')
     if (!real.length) return null
+    if (real.length === 1 && real[0].name === 'get_todays_list') return await checklist()
 
     const parts: string[] = []
     for (const call of real) {

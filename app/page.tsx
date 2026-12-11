@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { supabase } from './lib/supabase'
 import CorThinking from './CorThinking'
+import TaskChecklist from './components/TaskChecklist'
 
 const CATEGORIES = ['Protocol', 'Case Notes', 'Equipment', 'Policy', 'Logbook', 'Checklists', 'Charting']
 const SUPER_OWNER_EMAIL = 'cliftonmarschel@gmail.com'
@@ -2160,7 +2161,8 @@ export default function Home() {
         finalMessages = [...updatedMessages, assistantMsg]
         setMessages(finalMessages)
       } else {
-        const assistantMsg = { role: 'assistant', content: data.answer, docs: data.usedDocs || [] }
+        // taskCard = today's checklist → rendered as the tap-to-check card (app/components/TaskChecklist.tsx)
+        const assistantMsg = { role: 'assistant', content: data.answer, docs: data.usedDocs || [], ...(data.taskCard ? { taskCard: data.taskCard } : {}) }
         finalMessages = [...updatedMessages, assistantMsg]
         setMessages(finalMessages)
       }
@@ -4047,6 +4049,10 @@ export default function Home() {
               <div className="msg-max-width" style={{ maxWidth: '68%', padding: '0.7rem 1rem', borderRadius: m.role === 'user' ? '18px 18px 4px 18px' : '18px 18px 18px 4px', background: m.role === 'user' ? '#e63946' : 'rgba(255,255,255,0.05)', border: m.role === 'user' ? 'none' : '1px solid rgba(255,255,255,0.08)', color: '#e2e8f0', fontSize: '0.88rem', lineHeight: '1.65', whiteSpace: 'pre-wrap' }}>
                 {m.image && <img src={m.image} alt="attachment" style={{ maxWidth: '100%', borderRadius: '8px', marginBottom: '0.5rem', display: 'block' }} />}
                 {m.role === 'assistant' ? (() => {
+                  // Daily checklist → tap-to-check card (also for checklist replies reopened from History)
+                  if ((m as any).taskCard || ((m.content || '').includes('\u2063') && /today's checklist/.test(m.content || ''))) {
+                    return <TaskChecklist groupId={userGroupId} userId={user?.id} userEmail={user?.email} userName={displayName} initial={(m as any).taskCard || null} />
+                  }
                   const { text, sources } = parseSources(m.content)
                   return (
                     <>
@@ -4088,7 +4094,7 @@ export default function Home() {
                     </>
                   )
                 })() : m.content}
-                {m.role === 'assistant' && (
+                {m.role === 'assistant' && !(m.content || '').includes('\u2063') && (
                   <div style={{ marginTop: '0.55rem' }}>
                     <button onClick={() => openReportModal(i)} title="Report a wrong answer to the COR team" style={{ background: 'transparent', border: 'none', fontSize: '0.7rem', cursor: 'pointer', padding: 0, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}><span style={{ color: '#f59e0b', fontSize: '0.82rem' }}>&#9888;</span><span style={{ color: '#94a3b8' }}>Something&rsquo;s wrong</span></button>
                   </div>

@@ -236,7 +236,7 @@ export function buildTodayList(tasks: Task[], lastDone: Record<string, LastDone>
     e.task.frequency !== 'daily' && (
       e.status.kind === 'due' ||
       (e.status.kind === 'overdue' && occurrencesBetween(e.task, today, today).some(o => o.start <= today && today <= o.end)) ||
-      (e.status.kind === 'done' && e.status.doneOn === today)
+      e.status.kind === 'done' // 'done' always means the occurrence covering today is done
     ))
   // 3. Anything not done since it was due — most days overdue first
   const overdue = entries
@@ -264,7 +264,7 @@ export function openItems(list: TodayList): ListEntry[] {
 }
 
 // ── Formatting (COR style: bold lead-ins + hyphen bullets, no headers/tables/emojis) ──
-function taskLabel(t: Task): string { return `${t.task_code} ${t.name}` }
+function taskLabel(t: Task): string { return t.name } // codes (D-01…) stay internal; staff see names
 function plural(n: number, word: string): string { return `${n} ${word}${n === 1 ? '' : 's'}` }
 
 export function equipmentLine(eq: Equipment): string {
@@ -279,6 +279,10 @@ export function expiryPhrase(daysLeft: number): string {
   if (daysLeft === 0) return '**Expires today**'
   if (daysLeft === 1) return '**1 day**'
   return daysLeft <= 7 ? `**${daysLeft} days**` : `${daysLeft} days`
+}
+
+function whenLabel(doneOn: string, doneAt: string, today: string): string {
+  return doneOn === today ? localTime(new Date(doneAt)) : shortDay(doneOn)
 }
 
 function overdueDetail(e: ListEntry): string {
@@ -320,7 +324,7 @@ export function formatTodayList(list: TodayList): string {
   if (list.dueToday.length) {
     for (const e of list.dueToday) {
       if (e.status.kind === 'done') {
-        lines.push(`- ✓ ${taskLabel(e.task)} — ${e.status.doneBy}, ${localTime(new Date(e.status.doneAt))}`)
+        lines.push(`- ✓ ${taskLabel(e.task)} — ${e.status.doneBy}, ${whenLabel(e.status.doneOn, e.status.doneAt, today)}`)
       } else if (e.task.frequency === 'quarterly') {
         const occ = (e.status as any).occ as Occurrence
         const end = e.status.kind === 'due' ? occ.end : occurrencesBetween(e.task, today, today)[0]?.end || occ.end
@@ -354,7 +358,7 @@ export function formatTodayList(list: TodayList): string {
     lines.push(`- Nothing expiring in the next ${EXPIRY_WINDOW_DAYS} days`)
   }
   lines.push('')
-  lines.push('Tell me when something is done ("D-03 done", "checked the carts") or when an item is swapped ("ECMO 2 oxygenator swapped, tag 5520, exp 6/30/27").')
+  lines.push('Tell me when something is done ("checked the carts") or when an item is swapped ("ECMO 2 oxygenator swapped, tag 5520, exp 6/30/27").')
   return lines.join('\n')
 }
 
@@ -469,13 +473,13 @@ export async function markTasksDone(input: MarkDoneInput, now = new Date()): Pro
       if (before.kind === 'due' || before.kind === 'overdue') continue
       const nd = nextDue(t, localDate(now))
       const ndOcc = nd ? occurrencesBetween(t, nd, nd)[0] : null
-      if (nd && ndOcc && whenDay < ndOcc.countFrom) out.push(`${t.task_code} is next due ${shortDay(nd)}.`)
+      if (nd && ndOcc && whenDay < ndOcc.countFrom) out.push(`${t.name} is next due ${shortDay(nd)}.`)
     }
   }
   for (const a of already) out.push(`${a}.`)
   if (unknown.length) {
-    const codes = state.tasks.map(t => t.task_code).join(', ')
-    out.push(`I don't have ${unknown.map(u => `"${u}"`).join(', ')} on the task list. Tasks are: ${codes}.`)
+    const names = [...state.tasks].sort((a, b) => a.sort_order - b.sort_order).map(t => t.name).join(', ')
+    out.push(`I couldn't match that to a task on the list. Tasks are: ${names}.`)
   }
 
   if (logged.length) {
@@ -495,7 +499,7 @@ export async function undoLastCompletion(groupId: string, loggedByEmail: string 
   if (!hasServiceKey) throw new TaskSetupError('Daily tasks need the SUPABASE_SERVICE_ROLE_KEY environment variable in Vercel.')
   if (!loggedByEmail) return 'I can only undo entries you logged yourself.'
   let q = tasksDb.from('task_completions')
-    .select('id, task_code, done_by_name, completed_at')
+    .select('id, task_id, task_code, done_by_name, completed_at')
     .eq('group_id', groupId)
     .ilike('logged_by_email', loggedByEmail)
     .gte('created_at', new Date(Date.now() - 86400000).toISOString())
@@ -509,7 +513,8 @@ export async function undoLastCompletion(groupId: string, loggedByEmail: string 
   if (!row) return code ? `I don't see a ${code} entry you logged in the last 24 hours.` : "I don't see anything you logged in the last 24 hours."
   const { error: delErr } = await tasksDb.from('task_completions').delete().eq('id', row.id)
   setupCheck(delErr)
-  return `Removed the log for **${row.task_code}** (${row.done_by_name}, ${localTime(new Date(row.completed_at))}).`
+  const { data: t } = await tasksDb.from('daily_tasks').select('name').eq('id', row.task_id).maybeSingle()
+  return `Removed the log for **${t?.name || row.task_code}** (${row.done_by_name}, ${localTime(new Date(row.completed_at))}).`
 }
 
 export interface EquipmentChange {
@@ -608,4 +613,115 @@ export function formatEquipment(equipment: Equipment[], search?: string | null, 
 export function normalizeCode(raw: string): string | null {
   const m = String(raw).trim().match(/^([DWQ])\s*-?\s*0*(\d{1,2})$/i)
   return m ? `${m[1].toUpperCase()}-${pad2(Number(m[2]))}` : null
+}
+
+// ── Checklist card (tap-to-check UI in chat) ───────────────────
+// Everything the card needs, already worded — the card just draws it.
+export interface CardTask {
+  code: string                      // internal id for the tap action (never shown)
+  name: string
+  frequency: Frequency
+  status: 'done' | 'due' | 'overdue'
+  caption: string                   // small grey line under the name
+  daysOverdue: number
+  doneBy: string | null
+  mine: boolean                     // done today and logged by this user → they can uncheck it
+}
+export interface CardEquip { id: string; location: string; item: string; tag: string | null; expires: string | null; daysLeft: number }
+export interface CardData {
+  today: string
+  dateLabel: string                 // 'Friday, Dec 11'
+  daily: CardTask[]
+  dueToday: CardTask[]
+  overdue: CardTask[]               // weekly/quarterly still outstanding from an earlier due date
+  expiring: CardEquip[]
+  done: number
+  total: number
+  setUp: boolean
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+export function buildCardData(list: TodayList, todayLogs: { task_id: string; logged_by_email: string | null }[], myEmail: string | null | undefined, setUp = true): CardData {
+  const { today } = list
+  const me = (myEmail || '').toLowerCase()
+  const myToday = new Set(todayLogs.filter(l => me && (l.logged_by_email || '').toLowerCase() === me).map(l => l.task_id))
+
+  const toCard = (e: ListEntry): CardTask => {
+    const st = e.status
+    const base = { code: e.task.task_code, name: e.task.name, frequency: e.task.frequency, daysOverdue: 0, doneBy: null as string | null, mine: false }
+    if (st.kind === 'done') {
+      return { ...base, status: 'done', doneBy: st.doneBy, mine: st.doneOn === today && myToday.has(e.task.id), caption: `${st.doneBy} · ${whenLabel(st.doneOn, st.doneAt, today)}` }
+    }
+    if (st.kind === 'overdue') {
+      const last = e.last ? `last done ${shortDay(e.last.completed_on)}` : 'not logged yet'
+      const caption = e.task.frequency === 'daily' ? cap(last)
+        : e.task.frequency === 'quarterly' ? `Was due week of ${shortDay(st.occ.start)} · ${last}`
+        : `Was due ${shortDay(st.occ.start)} · ${last}`
+      return { ...base, status: 'overdue', daysOverdue: st.days, caption }
+    }
+    const occ = st.kind === 'due' ? st.occ : null
+    const caption = e.task.frequency === 'daily' ? ''
+      : e.task.frequency === 'quarterly' ? `Quarterly · this week, by ${occ ? shortDay(occ.end) : ''}`
+      : `Weekly · ${e.task.due_rule}`
+    return { ...base, status: 'due', caption }
+  }
+
+  const daily = list.daily.map(toCard)
+  const dueToday = list.dueToday.map(toCard)
+  const shown = new Set([...list.daily, ...list.dueToday].map(e => e.task.id))
+  const overdue = list.overdue.filter(e => !shown.has(e.task.id)).map(toCard)
+  const all = [...daily, ...dueToday, ...overdue]
+  const [, m, d] = today.split('-').map(Number)
+
+  return {
+    today,
+    dateLabel: `${WD_LONG[weekday(today)]}, ${MONTHS[m - 1]} ${d}`,
+    daily, dueToday, overdue,
+    expiring: list.expiring.map(x => ({ id: x.eq.id, location: x.eq.location, item: x.eq.item, tag: x.eq.tag, expires: x.eq.expiration_date ? shortMdy(x.eq.expiration_date) : null, daysLeft: x.daysLeft })),
+    done: all.filter(t => t.status === 'done').length,
+    total: all.length,
+    setUp,
+  }
+}
+function cap(s: string): string { return s.charAt(0).toUpperCase() + s.slice(1) }
+/** '12/8/26' — compact date for the card */
+function shortMdy(s: string): string { const [y, m, d] = s.split('-').map(Number); return `${m}/${d}/${String(y).slice(2)}` }
+
+/** Card data + plain-text version for a group, as seen by one user (so they can uncheck their own taps). */
+export async function getChecklist(groupId: string, userEmail?: string | null, now = new Date()): Promise<{ card: CardData; text: string }> {
+  const { state, list, text } = await getTodayList(groupId, now)
+  const { data, error } = await tasksDb.from('task_completions')
+    .select('task_id, logged_by_email')
+    .eq('group_id', groupId)
+    .eq('completed_on', list.today)
+  setupCheck(error)
+  return { card: buildCardData(list, (data || []) as any[], userEmail, state.tasks.length > 0 || state.equipment.length > 0), text }
+}
+export async function getCardData(groupId: string, userEmail?: string | null, now = new Date()): Promise<CardData> {
+  return (await getChecklist(groupId, userEmail, now)).card
+}
+
+/** Uncheck — remove today's log of a task, only if this user logged it. */
+export async function uncheckTask(groupId: string, taskCode: string, userEmail: string | null | undefined, now = new Date()): Promise<string> {
+  if (!hasServiceKey) throw new TaskSetupError('Daily tasks need the SUPABASE_SERVICE_ROLE_KEY environment variable in Vercel.')
+  if (!userEmail) return 'Sign in to uncheck a task.'
+  const code = normalizeCode(taskCode)
+  const { data: task, error: tErr } = await tasksDb.from('daily_tasks').select('id, name').eq('group_id', groupId).eq('task_code', code || '').maybeSingle()
+  setupCheck(tErr)
+  if (!task) return 'That task is not on the list.'
+  const { data: rows, error } = await tasksDb.from('task_completions')
+    .select('id, logged_by_email, done_by_name')
+    .eq('task_id', task.id)
+    .eq('completed_on', localDate(now))
+    .order('completed_at', { ascending: false })
+  setupCheck(error)
+  const mine = (rows || []).find((r: any) => (r.logged_by_email || '').toLowerCase() === userEmail.toLowerCase())
+  if (!mine) {
+    const other = (rows || [])[0] as any
+    return other ? `${task.name} was checked off by ${other.done_by_name}. Only they can uncheck it.` : `${task.name} isn't checked off today.`
+  }
+  const { error: delErr } = await tasksDb.from('task_completions').delete().eq('id', (mine as any).id)
+  setupCheck(delErr)
+  return `Unchecked ${task.name}.`
 }

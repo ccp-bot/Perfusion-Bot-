@@ -22,6 +22,7 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
 - app/api/daily-tasks/route.ts — Daily Task Assistant API (GET today's list; POST complete / equipment / undo)
 - app/lib/dailyTasks.ts — Daily Task Assistant: due/overdue rules, today's list, mark done, equipment updates
 - app/lib/taskAssistant.ts — Daily Task Assistant chat side: screens messages, fast paths, Claude tool calls
+- app/components/TaskChecklist.tsx — tap-to-check checklist card shown in chat for "What do I need to do today?"
 - supabase-daily-tasks.sql — tables + UC Davis task list for the Daily Task Assistant (run once in SQL Editor)
 - app/lib/supabase.ts — Supabase client
 - app/layout.tsx — root layout (dark background #080b12)
@@ -76,9 +77,10 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
 - File attachments: + button opens file picker for images/videos
 - Save to knowledge base: COR generates summary, user picks category
 - RAG pipeline: embed question → search Supabase → Claude responds with context
-- Daily Task Assistant (in chat, hospital groups only): "What do I need to do today?" lists daily tasks,
-  weekly/quarterly due today, overdue tasks with days overdue, and equipment expiring in 30 days.
-  "D-03 done" / "checked the carts" logs who + when. "ECMO 2 oxygenator swapped, tag 5520, exp 6/30/27"
+- Daily Task Assistant (in chat, hospital groups only): "What do I need to do today?" shows a tap-to-check
+  checklist card (TaskChecklist.tsx): daily tasks, weekly/quarterly due today, overdue with days late, and
+  equipment expiring in 30 days. Tapping a task logs who + when; tapping your own check from today unchecks it.
+  Task codes (D-01…) are internal only — staff see names. Typing still works: "checked the carts" logs who + when. "ECMO 2 oxygenator swapped, tag 5520, exp 6/30/27"
   updates equipment; a pasted equipment list is loaded as new items. "undo" removes your last log.
   Due rules: daily = each day in weekdays; weekly = its day (done earlier that Mon–Sun week counts);
   quarterly = first full Mon–Sun week of Jan/Apr/Jul/Oct (done from the 1st counts). One completion clears a backlog.

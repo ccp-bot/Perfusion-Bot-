@@ -216,7 +216,8 @@ Return only the summary, no preamble.`
   if (groupId && !whatsappMode && !caseLogMode) {
     try {
       const taskReply = await handleTaskMessage({ anthropic, message, messages: messages || [], groupId, userId, userEmail })
-      if (taskReply) return NextResponse.json({ answer: taskReply, usedDocs: [] })
+      // taskCard → the chat shows the tap-to-check checklist card instead of plain text
+      if (taskReply) return NextResponse.json({ answer: taskReply.text, usedDocs: [], taskCard: taskReply.card || null })
     } catch (e) { console.error('[task assistant]', e) /* never block normal chat */ }
   }
 
