@@ -21,7 +21,7 @@ export const TASK_MARKER = '⁣' // invisible separator — tags task-assistant 
 // ── 1. Screening ───────────────────────────────────────────────
 const CODE_RE = /\b[DWQ]\s?-?\s?0?\d{1,2}\b/i
 const DONE_RE = /\b(done|did|finished|complete|completed|took out|taken out|emptied|cleaned|ran|checked|built|sent( out)?|updated|stocked|restocked|handled|took care of|mark(ed)?|log(ged)?)\b/i
-const TASK_WORD_RE = /\b(7\s?(am|a\.m\.)|seven am|update|back-?up|stock|ecmos?|carts?|circuits?|qcs?|quality controls?|database|trash|garbage|pumps?)\b/i
+const TASK_WORD_RE = /\b(7\s?(am|a\.m\.)|seven am|update|back-?up|stock|ecmos?|carts?|circuits?|qcs?|quality controls?|database|trash|garbage|pumps?|liver|neck cannula|bypass bag)\b/i
 const EQUIP_RE = /\b(expir\w*|exp|tags?|swap\w*|replaced|replacement|equipment (list|check)|lot number)\b/i
 const LIST_RE = /\b(to-?do|task list|checklist|due today|what'?s due|overdue|what'?s left|daily tasks|today'?s (list|tasks))\b/i
 const UNDO_RE = /^\s*(undo|undo that|oops|scratch that|that was (a )?(mistake|wrong))\b/i
@@ -77,7 +77,7 @@ export function parseQuickDone(message: string): string[] | null {
 }
 
 // ── 3. Claude with tools ───────────────────────────────────────
-function buildTools(taskCodes: string[]): Anthropic.Messages.Tool[] {
+function buildTools(taskCodes: string[], categories: string[]): Anthropic.Messages.Tool[] {
   return [
     {
       name: 'get_todays_list',
@@ -110,6 +110,7 @@ function buildTools(taskCodes: string[]): Anthropic.Messages.Tool[] {
               type: 'object',
               properties: {
                 ref: { type: 'string', description: 'Ref of the existing item (E1, E2 …) when the user means an item already on the list. Leave out only for a genuinely new item.' },
+                ...(categories.length ? { category: { type: 'string', enum: categories, description: 'Which task dropdown the item belongs to (see EQUIPMENT GROUPS). Set for new items that fit a group, e.g. an ECMO circuit → ECMO, a cart → Cart.' } } : {}),
                 location: { type: 'string', description: 'Where the item lives, e.g. "ECMO cart 2", "OR43". Required for new items.' },
                 item: { type: 'string', description: 'What it is, e.g. "Oxygenator", "Circuit pack". Required for new items.' },
                 tag: { type: 'string', description: 'New tag/ID number, only if given.' },
@@ -156,8 +157,10 @@ function buildSystem(state: GroupState, today: string, now: Date, userName: stri
       return `${t.task_code} · ${t.name} · ${t.frequency} · ${t.due_rule} · ${status}${t.details ? ` · ${t.details}` : ''}`
     }).join('\n')
   const eqLines = state.equipment
-    .map((e, i) => `E${i + 1} · ${e.location} · ${e.item} · tag ${e.tag || '—'} · exp ${e.expiration_date || '—'}`)
+    .map((e, i) => `E${i + 1} · ${e.category ? `[${e.category}] ` : ''}${e.location} · ${e.item} · tag ${e.tag || '—'} · exp ${e.expiration_date || '—'}`)
     .join('\n')
+  const groupLines = state.tasks.filter(t => t.equipment_category)
+    .map(t => `${t.equipment_category} — the equipment checked during "${t.name}"`).join('\n')
   const weekdayName = new Intl.DateTimeFormat('en-US', { timeZone: DEPT_TZ, weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }).format(now)
 
   return `You are COR's daily task assistant for a cardiovascular perfusion department. Today is ${weekdayName}, ${localTime(now)} (${today}, ${DEPT_TZ}). Yesterday was ${addDays(today, -1)}.
@@ -175,7 +178,10 @@ Call not_task_related for anything else — clinical questions, case narratives,
 CHECKLIST TASKS (code · name · frequency · when due · status):
 ${taskLines || '(none set up)'}
 
-EQUIPMENT (ref · location · item · tag · expires):
+EQUIPMENT GROUPS (category → task):
+${groupLines || '(none)'}
+
+EQUIPMENT (ref · [group] location · item · tag · expires):
 ${eqLines || '(empty — a pasted equipment list should be added as new items)'}
 
 RECENT CONVERSATION (for short follow-ups like "cart 2" or "yes"):
@@ -238,7 +244,7 @@ export async function handleTaskMessage(input: TaskMessageInput): Promise<TaskRe
       model: 'claude-sonnet-4-6',
       max_tokens: 4096,
       system: buildSystem(state, today, now, userName, userEmail || '', recentText(messages)),
-      tools: buildTools(codes.length ? codes : ['NONE']),
+      tools: buildTools(codes.length ? codes : ['NONE'], Array.from(new Set(state.tasks.map(t => t.equipment_category).filter(Boolean) as string[]))),
       tool_choice: { type: 'any' },
       messages: [{ role: 'user', content: message }],
     })
@@ -276,6 +282,7 @@ export async function handleTaskMessage(input: TaskMessageInput): Promise<TaskRe
             const existing = idx >= 0 ? state.equipment[idx] : undefined
             return {
               id: existing?.id || null,
+              category: c.category ? String(c.category) : null,
               location: c.location ? String(c.location) : existing?.location || null,
               item: c.item ? String(c.item) : existing?.item || null,
               tag: c.tag != null ? String(c.tag).trim() : null,

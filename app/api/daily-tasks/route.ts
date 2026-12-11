@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import {
-  getChecklist, getCardData, markTasksDone, uncheckTask, updateEquipment, undoLastCompletion, resolveName, zonedToUtc,
+  getChecklist, getCardData, markTasksDone, uncheckTask, updateEquipment, removeEquipment, undoLastCompletion, resolveName, zonedToUtc,
   TaskSetupError, type EquipmentChange,
 } from '../../lib/dailyTasks'
 
@@ -11,9 +11,10 @@ import {
 //      → { card, text } — card = data for the checklist card, text = the same list as plain text
 // POST /api/daily-tasks  { action: 'complete',  groupId, taskCodes: ['D-03'], userId, userEmail, doneBy?, completedAtLocal? }
 // POST /api/daily-tasks  { action: 'uncheck',   groupId, taskCode: 'D-03', userEmail }   (only your own check from today)
-// POST /api/daily-tasks  { action: 'equipment', groupId, changes: [{ id?, location, item, tag?, expiration_date? }], userId, userEmail }
+// POST /api/daily-tasks  { action: 'equipment', groupId, changes: [{ id?, category?, location, item, tag?, expiration_date? }], userId, userEmail }
+// POST /api/daily-tasks  { action: 'removeEquipment', groupId, id, userEmail }
 // POST /api/daily-tasks  { action: 'undo',      groupId, userEmail, taskCode? }
-// complete / uncheck also return the refreshed { card }.
+// complete / uncheck / equipment / removeEquipment also return the refreshed { card }.
 
 function fail(e: any) {
   if (e instanceof TaskSetupError) return NextResponse.json({ error: e.message }, { status: 503 })
@@ -59,7 +60,14 @@ export async function POST(req: NextRequest) {
       const changes: EquipmentChange[] = Array.isArray(body.changes) ? body.changes : []
       if (!changes.length) return NextResponse.json({ error: 'Missing changes' }, { status: 400 })
       const message = await updateEquipment(groupId, changes, await resolveName(userId, userEmail))
-      return NextResponse.json({ success: true, message })
+      const ok = !/isn't a date|I need its location/.test(message)
+      return NextResponse.json({ success: ok, message, card: await getCardData(groupId, userEmail) }, { status: ok ? 200 : 422 })
+    }
+
+    if (action === 'removeEquipment') {
+      if (!body.id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })
+      const message = await removeEquipment(groupId, String(body.id))
+      return NextResponse.json({ success: true, message, card: await getCardData(groupId, userEmail) })
     }
 
     if (action === 'undo') {

@@ -24,9 +24,11 @@ create table if not exists public.daily_tasks (
   sort_order  int not null default 0,
   active      boolean not null default true,
   start_date  date not null default (now() at time zone 'America/Los_Angeles')::date,  -- nothing before this counts as overdue
+  equipment_category text,                            -- tapping the task opens this equipment group (ECMO, Cart, Liver)
   created_at  timestamptz not null default now(),
   unique (group_id, task_code)
 );
+alter table public.daily_tasks add column if not exists equipment_category text;
 
 -- Completion log: task, date/time, who did it
 create table if not exists public.task_completions (
@@ -54,10 +56,12 @@ create table if not exists public.equipment_items (
   tag              text,
   expiration_date  date,
   notes            text,
+  category         text,                              -- which task dropdown it's in: ECMO, Cart, Liver (or none)
   updated_by       text,                              -- last person who changed it
   updated_at       timestamptz not null default now(),
   created_at       timestamptz not null default now()
 );
+alter table public.equipment_items add column if not exists category text;
 create index if not exists equipment_items_group_exp_idx on public.equipment_items (group_id, expiration_date);
 
 -- Most recent completion of each task (what the due/overdue math runs on)
@@ -92,7 +96,7 @@ begin
     (g, 'D-03', 'Check stock',     'daily',     'Every day',                              '{0,1,2,3,4,5,6}', '{1,4,7,10}', 3),
     (g, 'D-04', 'Check ECMOs',     'daily',     'Every day',                              '{0,1,2,3,4,5,6}', '{1,4,7,10}', 4),
     (g, 'D-05', 'Check carts',     'daily',     'Every day',                              '{0,1,2,3,4,5,6}', '{1,4,7,10}', 5),
-    (g, 'D-06', 'Check circuits',  'daily',     'Every day',                              '{0,1,2,3,4,5,6}', '{1,4,7,10}', 6),
+    (g, 'D-06', 'Check liver set up', 'daily',  'Every day',                              '{0,1,2,3,4,5,6}', '{1,4,7,10}', 6),
     (g, 'W-01', 'QCs',             'weekly',    'Tuesdays',                               '{2}',             '{1,4,7,10}', 11),
     (g, 'W-02', 'Database check',  'weekly',    'Thursdays',                              '{4}',             '{1,4,7,10}', 12),
     (g, 'W-03', 'Trash',           'weekly',    'Fridays',                                '{5}',             '{1,4,7,10}', 13),
@@ -100,6 +104,17 @@ begin
   on conflict (group_id, task_code) do update set
     name = excluded.name, frequency = excluded.frequency, due_rule = excluded.due_rule,
     weekdays = excluded.weekdays, months = excluded.months, sort_order = excluded.sort_order, active = true;
+
+  -- Tasks that open an equipment dropdown
+  update public.daily_tasks set equipment_category = 'ECMO'  where group_id = g and task_code = 'D-04';
+  update public.daily_tasks set equipment_category = 'Cart'  where group_id = g and task_code = 'D-05';
+  update public.daily_tasks set equipment_category = 'Liver' where group_id = g and task_code = 'D-06';
+
+  -- Liver set up items (ECMO circuits and carts are added from the checklist card or by pasting them into COR)
+  insert into public.equipment_items (group_id, category, location, item, updated_by)
+  select g, 'Liver', 'Liver set up', v.item, 'Initial load'
+  from (values ('Neck cannula bag'), ('Liver bypass bag'), ('Liver circuit')) as v(item)
+  where not exists (select 1 from public.equipment_items e where e.group_id = g and e.category = 'Liver' and e.item = v.item);
 
   raise notice 'Loaded 10 tasks for group %', g;
 end $$;

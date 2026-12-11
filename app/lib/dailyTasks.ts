@@ -38,6 +38,7 @@ export interface Task {
   sort_order: number
   active: boolean
   start_date: string
+  equipment_category?: string | null // tapping this task opens the equipment in this group (ECMO, Cart, Liver)
 }
 
 export interface LastDone {
@@ -56,6 +57,7 @@ export interface Equipment {
   notes: string | null
   updated_by: string | null
   updated_at: string | null
+  category?: string | null // which task's dropdown it lives in (ECMO, Cart, Liver), or none
 }
 
 export interface Occurrence {
@@ -519,6 +521,7 @@ export async function undoLastCompletion(groupId: string, loggedByEmail: string 
 
 export interface EquipmentChange {
   id?: string | null          // existing row to update; omit to add a new item
+  category?: string | null    // ECMO / Cart / Liver — which task dropdown it belongs to
   location?: string | null
   item?: string | null
   tag?: string | null
@@ -556,17 +559,19 @@ export async function updateEquipment(groupId: string, changes: EquipmentChange[
         diffs.push(`exp ${existing.expiration_date ? mdy(existing.expiration_date) : '—'} → ${mdy(c.expiration_date)}`)
       }
       if (c.notes != null && c.notes !== '' && c.notes !== existing.notes) { patch.notes = c.notes; diffs.push('notes updated') }
+      if (c.category && c.category !== existing.category) { patch.category = c.category; diffs.push(`now under ${c.category}`) }
       if (!diffs.length) { updatedLines.push(`${existing.location} · ${existing.item} — no change (already tag ${existing.tag || '—'}, exp ${existing.expiration_date ? mdy(existing.expiration_date) : '—'})`); continue }
       const { error } = await tasksDb.from('equipment_items').update(patch).eq('id', existing.id).eq('group_id', groupId)
       setupCheck(error)
       updatedLines.push(`${existing.location} · ${existing.item} — ${diffs.join('; ')}`)
     } else {
       if (!c.location || !c.item) { problems.push('To add a new item I need its location and what it is.'); continue }
-      const row = {
+      const row: any = {
         group_id: groupId, location: c.location.trim(), item: c.item.trim(),
         tag: c.tag || null, expiration_date: c.expiration_date || null, notes: c.notes || null,
         updated_by: updatedBy, updated_at: nowIso,
       }
+      if (c.category) row.category = c.category
       const { data, error } = await tasksDb.from('equipment_items').insert(row).select('*').single()
       setupCheck(error)
       if (data) byKey[`${norm(row.location)}|${norm(row.item)}`] = data as Equipment
@@ -626,8 +631,49 @@ export interface CardTask {
   daysOverdue: number
   doneBy: string | null
   mine: boolean                     // done today and logged by this user → they can uncheck it
+  equipment?: CardEquipGroup        // tasks like Check ECMOs open a dropdown of their equipment
 }
 export interface CardEquip { id: string; location: string; item: string; tag: string | null; expires: string | null; daysLeft: number }
+export interface CardEquipItem {
+  id: string
+  item: string
+  tag: string | null
+  expiration: string | null         // YYYY-MM-DD, for the date picker
+  expires: string | null            // '3/31/27', for display
+  daysLeft: number | null
+}
+export interface CardEquipGroup {
+  category: string                  // 'ECMO'
+  noun: string                      // 'circuit'
+  plural: string                    // 'circuits'
+  showTag: boolean                  // carts have tags; circuits don't
+  location: string                  // location saved on new items ('ECMO', 'Carts', 'Liver set up')
+  items: CardEquipItem[]
+}
+
+// How each equipment group is worded in the dropdown. Unknown groups get generic wording.
+const EQUIP_KINDS: Record<string, { noun: string; plural: string; showTag: boolean; location: string }> = {
+  ecmo:  { noun: 'circuit', plural: 'circuits', showTag: false, location: 'ECMO' },
+  cart:  { noun: 'cart',    plural: 'carts',    showTag: true,  location: 'Carts' },
+  liver: { noun: 'item',    plural: 'items',    showTag: false, location: 'Liver set up' },
+}
+export function equipKind(category: string) {
+  return EQUIP_KINDS[category.toLowerCase()] || { noun: 'item', plural: 'items', showTag: true, location: category }
+}
+
+export function buildEquipGroup(category: string, equipment: Equipment[], today: string): CardEquipGroup {
+  const kind = equipKind(category)
+  const items = equipment
+    .filter(e => (e.category || '').toLowerCase() === category.toLowerCase())
+    .sort((a, b) => a.item.localeCompare(b.item, undefined, { numeric: true }))
+    .map(e => ({
+      id: e.id, item: e.item, tag: e.tag,
+      expiration: isValidDate(e.expiration_date) ? e.expiration_date : null,
+      expires: isValidDate(e.expiration_date) ? shortMdy(e.expiration_date) : null,
+      daysLeft: isValidDate(e.expiration_date) ? diffDays(e.expiration_date, today) : null,
+    }))
+  return { category, ...kind, showTag: kind.showTag || items.some(i => !!i.tag), items }
+}
 export interface CardData {
   today: string
   dateLabel: string                 // 'Friday, Dec 11'
@@ -642,12 +688,16 @@ export interface CardData {
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
-export function buildCardData(list: TodayList, todayLogs: { task_id: string; logged_by_email: string | null }[], myEmail: string | null | undefined, setUp = true): CardData {
+export function buildCardData(list: TodayList, todayLogs: { task_id: string; logged_by_email: string | null }[], myEmail: string | null | undefined, setUp = true, equipment: Equipment[] = []): CardData {
   const { today } = list
   const me = (myEmail || '').toLowerCase()
   const myToday = new Set(todayLogs.filter(l => me && (l.logged_by_email || '').toLowerCase() === me).map(l => l.task_id))
 
   const toCard = (e: ListEntry): CardTask => {
+    const card = toCardBase(e)
+    return e.task.equipment_category ? { ...card, equipment: buildEquipGroup(e.task.equipment_category, equipment, today) } : card
+  }
+  const toCardBase = (e: ListEntry): CardTask => {
     const st = e.status
     const base = { code: e.task.task_code, name: e.task.name, frequency: e.task.frequency, daysOverdue: 0, doneBy: null as string | null, mine: false }
     if (st.kind === 'done') {
@@ -696,7 +746,7 @@ export async function getChecklist(groupId: string, userEmail?: string | null, n
     .eq('group_id', groupId)
     .eq('completed_on', list.today)
   setupCheck(error)
-  return { card: buildCardData(list, (data || []) as any[], userEmail, state.tasks.length > 0 || state.equipment.length > 0), text }
+  return { card: buildCardData(list, (data || []) as any[], userEmail, state.tasks.length > 0 || state.equipment.length > 0, state.equipment), text }
 }
 export async function getCardData(groupId: string, userEmail?: string | null, now = new Date()): Promise<CardData> {
   return (await getChecklist(groupId, userEmail, now)).card
@@ -724,4 +774,15 @@ export async function uncheckTask(groupId: string, taskCode: string, userEmail: 
   const { error: delErr } = await tasksDb.from('task_completions').delete().eq('id', (mine as any).id)
   setupCheck(delErr)
   return `Unchecked ${task.name}.`
+}
+
+/** Remove an item from the equipment list (retired circuit, added by mistake). */
+export async function removeEquipment(groupId: string, id: string): Promise<string> {
+  if (!hasServiceKey) throw new TaskSetupError('Daily tasks need the SUPABASE_SERVICE_ROLE_KEY environment variable in Vercel.')
+  const { data: row, error } = await tasksDb.from('equipment_items').select('id, location, item').eq('group_id', groupId).eq('id', id).maybeSingle()
+  setupCheck(error)
+  if (!row) return 'That item is no longer on the list.'
+  const { error: delErr } = await tasksDb.from('equipment_items').delete().eq('id', id).eq('group_id', groupId)
+  setupCheck(delErr)
+  return `Removed ${row.item} from the equipment list.`
 }

@@ -2,10 +2,15 @@
 
 // Tap-to-check daily checklist card, shown in chat when someone asks "What do I need to do today?".
 // Data and wording come from /api/daily-tasks (app/lib/dailyTasks.ts → buildCardData).
-// Tapping a task logs it as done by you, right now. Tapping your own check from today unchecks it.
+// - Tap the box: logs the task as done by you, now. Tap your own check from today to uncheck it.
+// - Tasks with equipment (Check ECMOs, Check carts, Check liver set up): tap the name to open a dropdown
+//   of the items with their expiration dates (and tags for carts). Tap an item to edit it, or add/remove items.
+//   Every edit saves straight to COR's master equipment list (equipment_items).
 
 import { useCallback, useEffect, useState } from 'react'
 
+export interface CardEquipItem { id: string; item: string; tag: string | null; expiration: string | null; expires: string | null; daysLeft: number | null }
+export interface CardEquipGroup { category: string; noun: string; plural: string; showTag: boolean; location: string; items: CardEquipItem[] }
 export interface CardTask {
   code: string
   name: string
@@ -15,6 +20,7 @@ export interface CardTask {
   daysOverdue: number
   doneBy: string | null
   mine: boolean
+  equipment?: CardEquipGroup
 }
 export interface CardEquip { id: string; location: string; item: string; tag: string | null; expires: string | null; daysLeft: number }
 export interface CardData {
@@ -32,16 +38,15 @@ export interface CardData {
 const GREEN = '#22c55e'
 const RED = '#e63946'
 const MUTED = '#64748b'
+const LINE = '1px solid rgba(255,255,255,0.06)'
 
 function recount(d: CardData): CardData {
   const all = [...d.daily, ...d.dueToday, ...d.overdue]
   return { ...d, done: all.filter(t => t.status === 'done').length, total: all.length }
 }
-
 function nowLabel(): string {
   return new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
 }
-
 /** Instant feedback while the save is in flight; the server's reply replaces it. */
 function optimistic(d: CardData, code: string, checking: boolean, me: string): CardData {
   const flip = (t: CardTask): CardTask => {
@@ -52,7 +57,17 @@ function optimistic(d: CardData, code: string, checking: boolean, me: string): C
   }
   return recount({ ...d, daily: d.daily.map(flip), dueToday: d.dueToday.map(flip), overdue: d.overdue.map(flip) })
 }
+function expiryTone(daysLeft: number | null): 'red' | 'amber' | 'grey' | null {
+  if (daysLeft == null) return null
+  if (daysLeft < 0) return 'red'
+  if (daysLeft <= 7) return 'amber'
+  return daysLeft <= 30 ? 'grey' : null
+}
+function expiryLabel(daysLeft: number): string {
+  return daysLeft < 0 ? 'Expired' : daysLeft === 0 ? 'Today' : `${daysLeft} day${daysLeft === 1 ? '' : 's'}`
+}
 
+// ── Small pieces ───────────────────────────────────────────────
 function Checkbox({ done, overdue, busy }: { done: boolean; overdue: boolean; busy: boolean }) {
   return (
     <span style={{
@@ -68,26 +83,41 @@ function Checkbox({ done, overdue, busy }: { done: boolean; overdue: boolean; bu
     </span>
   )
 }
-
 function Pill({ text, tone }: { text: string; tone: 'red' | 'amber' | 'grey' }) {
   const c = tone === 'red' ? { bg: 'rgba(230,57,70,0.16)', fg: '#fca5a5' }
     : tone === 'amber' ? { bg: 'rgba(245,158,11,0.16)', fg: '#fcd34d' }
     : { bg: 'rgba(255,255,255,0.07)', fg: '#94a3b8' }
+  return <span style={{ flexShrink: 0, fontSize: '0.7rem', fontWeight: 600, padding: '0.18rem 0.5rem', borderRadius: 999, background: c.bg, color: c.fg, whiteSpace: 'nowrap' }}>{text}</span>
+}
+function Chevron({ open }: { open: boolean }) {
   return (
-    <span style={{ flexShrink: 0, fontSize: '0.7rem', fontWeight: 600, padding: '0.18rem 0.5rem', borderRadius: 999, background: c.bg, color: c.fg, whiteSpace: 'nowrap' }}>
-      {text}
-    </span>
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
+      style={{ flexShrink: 0, transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s ease' }}>
+      <polyline points="6 9 12 15 18 9" />
+    </svg>
   )
 }
-
+function Pencil() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#64748b" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+      <path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+    </svg>
+  )
+}
 function SectionLabel({ children }: { children: React.ReactNode }) {
-  return (
-    <div style={{ fontSize: '0.66rem', letterSpacing: '0.09em', textTransform: 'uppercase', color: MUTED, fontWeight: 700, margin: '1rem 0 0.15rem' }}>
-      {children}
-    </div>
-  )
+  return <div style={{ fontSize: '0.66rem', letterSpacing: '0.09em', textTransform: 'uppercase', color: MUTED, fontWeight: 700, margin: '1rem 0 0.15rem' }}>{children}</div>
 }
+const inputStyle: React.CSSProperties = {
+  width: '100%', boxSizing: 'border-box', background: '#0d1117', border: '1px solid rgba(255,255,255,0.14)', borderRadius: 8,
+  color: '#e2e8f0', padding: '0.5rem 0.6rem', fontSize: 16 /* 16px stops iPhone zooming in */, colorScheme: 'dark', fontFamily: 'inherit',
+}
+const btn = (kind: 'primary' | 'plain' | 'danger'): React.CSSProperties => ({
+  padding: '0.45rem 0.9rem', borderRadius: 8, fontSize: '0.85rem', fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit',
+  border: kind === 'primary' ? 'none' : `1px solid ${kind === 'danger' ? 'rgba(230,57,70,0.45)' : 'rgba(255,255,255,0.16)'}`,
+  background: kind === 'primary' ? RED : 'transparent', color: kind === 'primary' ? '#fff' : kind === 'danger' ? '#fca5a5' : '#cbd5e1',
+})
 
+// ── Card ───────────────────────────────────────────────────────
 export default function TaskChecklist({ groupId, userId, userEmail, userName, initial }: {
   groupId: string | null
   userId?: string | null
@@ -97,8 +127,12 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
 }) {
   const [data, setData] = useState<CardData | null>(initial || null)
   const [busy, setBusy] = useState<string | null>(null)
-  const [note, setNote] = useState('')
+  const [note, setNote] = useState<{ text: string; ok: boolean } | null>(null)
   const [loadError, setLoadError] = useState('')
+  const [open, setOpen] = useState<Set<string>>(new Set())
+  const [editing, setEditing] = useState<string | null>(null) // equipment id, or 'new:<category>'
+  const [form, setForm] = useState({ item: '', tag: '', date: '' })
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
 
   // Always pull the live list on open, so an old chat from history shows today's real state.
   const refresh = useCallback(async () => {
@@ -110,36 +144,70 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
       else if (j.error) setLoadError(j.error)
     } catch { if (!initial) setLoadError("Couldn't load the checklist. Check your connection.") }
   }, [groupId, userEmail, initial])
-
   useEffect(() => { refresh() }, [refresh])
 
+  async function post(body: any): Promise<{ ok: boolean; j: any }> {
+    const r = await fetch('/api/daily-tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ groupId, userId, userEmail, ...body }) })
+    const j = await r.json().catch(() => ({}))
+    if (j.card) setData(j.card)
+    return { ok: r.ok && !j.error, j }
+  }
+
+  // ── Check / uncheck a task ──
   async function toggle(t: CardTask) {
     if (!data || !groupId || busy) return
-    if (t.status === 'done' && !t.mine) {
-      setNote(`${t.name} was checked off by ${t.doneBy}. Only they can uncheck it.`)
-      return
-    }
+    if (t.status === 'done' && !t.mine) { setNote({ text: `${t.name} was checked off by ${t.doneBy}. Only they can uncheck it.`, ok: false }); return }
     const checking = t.status !== 'done'
     const before = data
-    setBusy(t.code)
-    setNote('')
+    setBusy(t.code); setNote(null)
     setData(optimistic(data, t.code, checking, userName || (userEmail || '').split('@')[0] || 'You'))
     try {
-      const r = await fetch('/api/daily-tasks', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(checking
-          ? { action: 'complete', groupId, taskCodes: [t.code], userId, userEmail }
-          : { action: 'uncheck', groupId, taskCode: t.code, userEmail }),
-      })
-      const j = await r.json()
-      if (j.card) setData(j.card)
-      if (!r.ok || j.error) { if (!j.card) setData(before); setNote(j.message || j.error || "Couldn't save. Try again.") }
-      else if (j.message && /already logged/i.test(j.message)) setNote(j.message.split('\n')[0])
-    } catch {
-      setData(before)
-      setNote("Couldn't save. Check your connection and try again.")
-    }
+      const { ok, j } = await post(checking ? { action: 'complete', taskCodes: [t.code] } : { action: 'uncheck', taskCode: t.code })
+      if (!ok) { if (!j.card) setData(before); setNote({ text: j.message || j.error || "Couldn't save. Try again.", ok: false }) }
+      else if (j.message && /already logged/i.test(j.message)) setNote({ text: j.message.split('\n')[0], ok: false })
+    } catch { setData(before); setNote({ text: "Couldn't save. Check your connection and try again.", ok: false }) }
+    setBusy(null)
+  }
+
+  function toggleOpen(code: string) {
+    setOpen(prev => { const n = new Set(prev); n.has(code) ? n.delete(code) : n.add(code); return n })
+    setEditing(null); setConfirmRemove(null)
+  }
+
+  // ── Equipment edits ──
+  function startEdit(it: CardEquipItem) {
+    setEditing(it.id); setConfirmRemove(null); setNote(null)
+    setForm({ item: it.item, tag: it.tag || '', date: it.expiration || '' })
+  }
+  function startAdd(g: CardEquipGroup) {
+    setEditing(`new:${g.category}`); setConfirmRemove(null); setNote(null)
+    setForm({ item: '', tag: '', date: '' })
+  }
+  async function saveEquipment(g: CardEquipGroup, it: CardEquipItem | null) {
+    if (busy) return
+    const name = form.item.trim()
+    if (!it && !name) { setNote({ text: `Give the ${g.noun} a name first.`, ok: false }); return }
+    if (it && form.tag.trim() === (it.tag || '') && form.date === (it.expiration || '')) { setEditing(null); return }
+    const change = it
+      ? { id: it.id, category: g.category, tag: g.showTag && form.tag.trim() ? form.tag.trim() : null, expiration_date: form.date || null }
+      : { category: g.category, location: g.location, item: name, tag: form.tag.trim() || null, expiration_date: form.date || null }
+    setBusy(it ? it.id : 'new'); setNote(null)
+    try {
+      const { ok, j } = await post({ action: 'equipment', changes: [change] })
+      if (ok) { setEditing(null); setNote({ text: it ? `Saved ${it.item}.` : `Added ${name}.`, ok: true }) }
+      else setNote({ text: (j.message || j.error || "Couldn't save. Try again.").split('\n')[0], ok: false })
+    } catch { setNote({ text: "Couldn't save. Check your connection and try again.", ok: false }) }
+    setBusy(null)
+  }
+  async function remove(it: CardEquipItem) {
+    if (busy) return
+    if (confirmRemove !== it.id) { setConfirmRemove(it.id); return }
+    setBusy(it.id); setNote(null)
+    try {
+      const { ok, j } = await post({ action: 'removeEquipment', id: it.id })
+      if (ok) { setEditing(null); setConfirmRemove(null); setNote({ text: `Removed ${it.item}.`, ok: true }) }
+      else setNote({ text: j.message || j.error || "Couldn't remove. Try again.", ok: false })
+    } catch { setNote({ text: "Couldn't remove. Check your connection and try again.", ok: false }) }
     setBusy(null)
   }
 
@@ -149,32 +217,134 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
 
   const pct = data.total ? Math.round((data.done / data.total) * 100) : 100
   const allDone = data.total > 0 && data.done === data.total
+  const anyEquipment = [...data.daily, ...data.dueToday, ...data.overdue].some(t => t.equipment)
 
+  // ── Edit form (existing item or new one) ──
+  const editForm = (g: CardEquipGroup, it: CardEquipItem | null) => {
+    const saving = busy === (it ? it.id : 'new')
+    return (
+      <div key={it ? it.id : 'new'} style={{ padding: '0.65rem 0', borderBottom: LINE }}>
+        {it
+          ? <div style={{ fontSize: '0.92rem', fontWeight: 600, color: '#f8fafc', marginBottom: '0.5rem' }}>{it.item}</div>
+          : <label style={{ display: 'block', marginBottom: '0.5rem' }}>
+              <span style={{ display: 'block', fontSize: '0.72rem', color: MUTED, marginBottom: '0.2rem' }}>New {g.noun}</span>
+              <input autoFocus value={form.item} onChange={e => setForm({ ...form, item: e.target.value })} style={inputStyle}
+                placeholder={g.category.toLowerCase() === 'ecmo' ? 'e.g. ECMO 3 circuit' : g.category.toLowerCase() === 'cart' ? 'e.g. Cart 4' : 'Name'} />
+            </label>}
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          {g.showTag && (
+            <label style={{ flex: '1 1 140px', minWidth: 0 }}>
+              <span style={{ display: 'block', fontSize: '0.72rem', color: MUTED, marginBottom: '0.2rem' }}>Tag</span>
+              <input value={form.tag} onChange={e => setForm({ ...form, tag: e.target.value })} style={inputStyle} inputMode="numeric" placeholder="Tag #" />
+            </label>
+          )}
+          <label style={{ flex: '1 1 140px', minWidth: 0 }}>
+            <span style={{ display: 'block', fontSize: '0.72rem', color: MUTED, marginBottom: '0.2rem' }}>Expiration</span>
+            <input type="date" value={form.date} onChange={e => setForm({ ...form, date: e.target.value })} style={inputStyle} />
+          </label>
+        </div>
+        <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.6rem', flexWrap: 'wrap' }}>
+          <button onClick={() => saveEquipment(g, it)} disabled={saving} style={{ ...btn('primary'), opacity: saving ? 0.6 : 1 }}>{saving ? 'Saving…' : 'Save'}</button>
+          <button onClick={() => { setEditing(null); setConfirmRemove(null) }} disabled={saving} style={btn('plain')}>Cancel</button>
+          {it && (
+            <button onClick={() => remove(it)} disabled={saving} style={{ ...btn('danger'), border: 'none', padding: '0.45rem 0.2rem', marginLeft: 'auto' }}>
+              {confirmRemove === it.id ? 'Tap again to remove' : 'Remove'}
+            </button>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  // ── Dropdown of a task's equipment ──
+  const equipmentPanel = (g: CardEquipGroup) => (
+    <div style={{ margin: '0 0 0.7rem 2.35rem', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 12, padding: '0.15rem 0.75rem 0.5rem' }}>
+      {g.items.length === 0 && editing !== `new:${g.category}` && (
+        <div style={{ fontSize: '0.82rem', color: MUTED, padding: '0.6rem 0' }}>No {g.plural} on the list yet.</div>
+      )}
+      {g.items.map(it => {
+        if (editing === it.id) return editForm(g, it)
+        const tone = expiryTone(it.daysLeft)
+        const details = [g.showTag ? (it.tag ? `Tag ${it.tag}` : 'No tag') : null, it.expires ? `Exp ${it.expires}` : 'No expiration date'].filter(Boolean).join(' · ')
+        return (
+          <button key={it.id} onClick={() => startEdit(it)} style={{
+            display: 'flex', alignItems: 'center', gap: '0.6rem', width: '100%', minHeight: 46, padding: '0.4rem 0',
+            background: 'transparent', border: 'none', borderBottom: LINE, textAlign: 'left', cursor: 'pointer', color: 'inherit', font: 'inherit',
+          }}>
+            <span style={{ flex: 1, minWidth: 0 }}>
+              <span style={{ display: 'block', fontSize: '0.92rem', color: '#e2e8f0', lineHeight: 1.3 }}>{it.item}</span>
+              <span style={{ display: 'block', fontSize: '0.74rem', color: it.expires ? MUTED : '#fcd34d', marginTop: '0.1rem' }}>{details}</span>
+            </span>
+            {tone && it.daysLeft != null && <Pill text={expiryLabel(it.daysLeft)} tone={tone} />}
+            <Pencil />
+          </button>
+        )
+      })}
+      {editing === `new:${g.category}`
+        ? editForm(g, null)
+        : <button onClick={() => startAdd(g)} style={{ background: 'transparent', border: 'none', color: '#93c5fd', fontSize: '0.85rem', fontWeight: 600, padding: '0.55rem 0 0.15rem', cursor: 'pointer', fontFamily: 'inherit' }}>
+            + Add {g.noun}
+          </button>}
+    </div>
+  )
+
+  // ── One task row ──
   const row = (t: CardTask) => {
     const done = t.status === 'done'
     const overdue = t.status === 'overdue'
-    return (
-      <button
-        key={t.code}
-        onClick={() => toggle(t)}
-        disabled={busy === t.code}
-        aria-pressed={done}
-        style={{
-          display: 'flex', alignItems: 'center', gap: '0.75rem', width: '100%', minHeight: 48,
-          padding: '0.45rem 0.1rem', background: 'transparent', border: 'none',
-          borderBottom: '1px solid rgba(255,255,255,0.06)', textAlign: 'left', cursor: 'pointer',
-          color: 'inherit', font: 'inherit', WebkitTapHighlightColor: 'transparent',
-        }}
-      >
-        <Checkbox done={done} overdue={overdue} busy={busy === t.code} />
-        <span style={{ flex: 1, minWidth: 0 }}>
-          <span style={{ display: 'block', fontSize: '0.98rem', lineHeight: 1.3, color: done ? MUTED : '#e2e8f0', textDecorationLine: done ? 'line-through' : 'none', textDecorationColor: 'rgba(100,116,139,0.6)' }}>
-            {t.name}
+    const name = (
+      <span style={{ display: 'block', fontSize: '0.98rem', lineHeight: 1.3, color: done ? MUTED : '#e2e8f0', textDecorationLine: done ? 'line-through' : 'none', textDecorationColor: 'rgba(100,116,139,0.6)' }}>
+        {t.name}
+      </span>
+    )
+
+    // Plain task: the whole row is the checkbox
+    if (!t.equipment) {
+      return (
+        <button key={t.code} onClick={() => toggle(t)} disabled={busy === t.code} aria-pressed={done} style={{
+          display: 'flex', alignItems: 'center', gap: '0.75rem', width: '100%', minHeight: 48, padding: '0.45rem 0.1rem',
+          background: 'transparent', border: 'none', borderBottom: LINE, textAlign: 'left', cursor: 'pointer', color: 'inherit', font: 'inherit',
+        }}>
+          <Checkbox done={done} overdue={overdue} busy={busy === t.code} />
+          <span style={{ flex: 1, minWidth: 0 }}>
+            {name}
+            {t.caption && <span style={{ display: 'block', fontSize: '0.74rem', color: MUTED, marginTop: '0.12rem' }}>{t.caption}</span>}
           </span>
-          {t.caption && <span style={{ display: 'block', fontSize: '0.74rem', color: MUTED, marginTop: '0.12rem' }}>{t.caption}</span>}
-        </span>
-        {overdue && <Pill text={`${t.daysOverdue} day${t.daysOverdue === 1 ? '' : 's'} late`} tone="red" />}
-      </button>
+          {overdue && <Pill text={`${t.daysOverdue} day${t.daysOverdue === 1 ? '' : 's'} late`} tone="red" />}
+        </button>
+      )
+    }
+
+    // Task with equipment: box checks it off, name opens the dropdown
+    const g = t.equipment
+    const isOpen = open.has(t.code)
+    const flagged = g.items.filter(i => i.daysLeft != null && i.daysLeft <= 30).length
+    const expired = g.items.filter(i => i.daysLeft != null && i.daysLeft < 0).length
+    const summary = `${g.items.length} ${g.items.length === 1 ? g.noun : g.plural}` +
+      (expired ? ` · ${expired} expired` : flagged ? ` · ${flagged} expiring soon` : '')
+    return (
+      <div key={t.code} style={{ borderBottom: LINE }}>
+        <div style={{ display: 'flex', alignItems: 'center', minHeight: 48 }}>
+          <button onClick={() => toggle(t)} disabled={busy === t.code} aria-pressed={done} aria-label={`Mark ${t.name} ${done ? 'not done' : 'done'}`}
+            style={{ background: 'transparent', border: 'none', padding: '0.45rem 0.75rem 0.45rem 0.1rem', cursor: 'pointer', display: 'flex' }}>
+            <Checkbox done={done} overdue={overdue} busy={busy === t.code} />
+          </button>
+          <button onClick={() => toggleOpen(t.code)} aria-expanded={isOpen} style={{
+            flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.45rem 0.1rem 0.45rem 0',
+            background: 'transparent', border: 'none', textAlign: 'left', cursor: 'pointer', color: 'inherit', font: 'inherit',
+          }}>
+            <span style={{ flex: 1, minWidth: 0 }}>
+              {name}
+              <span style={{ display: 'block', fontSize: '0.74rem', color: expired ? '#fca5a5' : flagged ? '#fcd34d' : MUTED, marginTop: '0.12rem' }}>
+                {t.caption ? `${t.caption} · ${summary}` : summary}
+              </span>
+            </span>
+            {overdue && <Pill text={`${t.daysOverdue} day${t.daysOverdue === 1 ? '' : 's'} late`} tone="red" />}
+            <Chevron open={isOpen} />
+          </button>
+        </div>
+        {isOpen && equipmentPanel(g)}
+      </div>
     )
   }
 
@@ -194,24 +364,21 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
         <div style={{ width: `${pct}%`, height: '100%', background: allDone ? GREEN : RED, borderRadius: 3, transition: 'width 0.3s ease, background 0.3s ease' }} />
       </div>
 
-      {!data.setUp && (
-        <div style={{ fontSize: '0.85rem', color: MUTED, marginTop: '0.8rem' }}>No daily tasks are set up for this department yet.</div>
-      )}
+      {!data.setUp && <div style={{ fontSize: '0.85rem', color: MUTED, marginTop: '0.8rem' }}>No daily tasks are set up for this department yet.</div>}
 
       {data.daily.length > 0 && (<><SectionLabel>Daily</SectionLabel>{data.daily.map(row)}</>)}
       {data.dueToday.length > 0 && (<><SectionLabel>Due today</SectionLabel>{data.dueToday.map(row)}</>)}
       {data.overdue.length > 0 && (<><SectionLabel>Still overdue</SectionLabel>{data.overdue.map(row)}</>)}
 
-      {/* Equipment */}
+      {/* All equipment expiring soon, from the master list */}
       <SectionLabel>Expiring in 30 days</SectionLabel>
       {data.expiring.length === 0 ? (
         <div style={{ fontSize: '0.8rem', color: MUTED, padding: '0.35rem 0.1rem' }}>Nothing expiring</div>
       ) : data.expiring.map(eq => {
-        const tone = eq.daysLeft < 0 ? 'red' : eq.daysLeft <= 7 ? 'amber' : 'grey'
-        const label = eq.daysLeft < 0 ? 'Expired' : eq.daysLeft === 0 ? 'Today' : `${eq.daysLeft} day${eq.daysLeft === 1 ? '' : 's'}`
+        const tone = expiryTone(eq.daysLeft) || 'grey'
         const dot = tone === 'red' ? RED : tone === 'amber' ? '#f59e0b' : '#475569'
         return (
-          <div key={eq.id} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', minHeight: 48, padding: '0.45rem 0.1rem', borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
+          <div key={eq.id} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', minHeight: 48, padding: '0.45rem 0.1rem', borderBottom: LINE }}>
             <span style={{ width: 26, display: 'flex', justifyContent: 'center', flexShrink: 0 }}>
               <span style={{ width: 9, height: 9, borderRadius: '50%', background: dot }} />
             </span>
@@ -221,14 +388,14 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
                 {[eq.location, eq.tag ? `Tag ${eq.tag}` : null, eq.expires ? `Exp ${eq.expires}` : null].filter(Boolean).join(' · ')}
               </span>
             </span>
-            <Pill text={label} tone={tone} />
+            <Pill text={expiryLabel(eq.daysLeft)} tone={tone} />
           </div>
         )
       })}
 
-      {note && <div style={{ fontSize: '0.78rem', color: '#fcd34d', marginTop: '0.6rem' }}>{note}</div>}
+      {note && <div style={{ fontSize: '0.78rem', color: note.ok ? '#86efac' : '#fcd34d', marginTop: '0.6rem' }}>{note.text}</div>}
       <div style={{ fontSize: '0.74rem', color: MUTED, marginTop: '0.75rem', lineHeight: 1.45 }}>
-        Tap a task when it&apos;s done. Swapped equipment? Tell me, like &quot;ECMO 2 oxygenator swapped, tag 5520, exp 6/30/27&quot;.
+        Tap the box when a task is done.{anyEquipment ? ' Tap a task’s name to see and edit its equipment.' : ''}
       </div>
     </div>
   )

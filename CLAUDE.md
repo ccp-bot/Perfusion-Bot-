@@ -35,7 +35,8 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
 - conversations — conversation history (auto-saves, 7-day expiry, pinnable)
 - daily_tasks — department task list per group (task_code, name, frequency daily/weekly/quarterly, due_rule, weekdays, months)
 - task_completions — completion log (task, completed_at, completed_on = Pacific date, done_by_name, logged_by_email)
-- equipment_items — equipment per group (location, item, tag, expiration_date, updated_by)
+- equipment_items — equipment per group (location, item, tag, expiration_date, category, updated_by) — the master list
+  (daily_tasks.equipment_category links a task to an equipment category)
 - task_last_done — view: latest completion per task
   (these three tables have RLS on with no policies — only the server, via SUPABASE_SERVICE_ROLE_KEY, can read/write)
 
@@ -80,7 +81,9 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
 - Daily Task Assistant (in chat, hospital groups only): "What do I need to do today?" shows a tap-to-check
   checklist card (TaskChecklist.tsx): daily tasks, weekly/quarterly due today, overdue with days late, and
   equipment expiring in 30 days. Tapping a task logs who + when; tapping your own check from today unchecks it.
-  Task codes (D-01…) are internal only — staff see names. Typing still works: "checked the carts" logs who + when. "ECMO 2 oxygenator swapped, tag 5520, exp 6/30/27"
+  Task codes (D-01…) are internal only — staff see names. Tasks with an equipment_category (Check ECMOs → ECMO,
+  Check carts → Cart, Check liver set up → Liver) open a dropdown when the name is tapped: each item with its
+  expiration (and tag for carts); tap an item to edit, or add/remove — saves to equipment_items (the master list). Typing still works: "checked the carts" logs who + when. "ECMO 2 oxygenator swapped, tag 5520, exp 6/30/27"
   updates equipment; a pasted equipment list is loaded as new items. "undo" removes your last log.
   Due rules: daily = each day in weekdays; weekly = its day (done earlier that Mon–Sun week counts);
   quarterly = first full Mon–Sun week of Jan/Apr/Jul/Oct (done from the 1st counts). One completion clears a backlog.
