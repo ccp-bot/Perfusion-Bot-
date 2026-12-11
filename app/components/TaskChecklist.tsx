@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 
-export interface CardEquipItem { id: string; item: string; tag: string | null; expiration: string | null; expires: string | null; daysLeft: number | null }
+export interface CardEquipItem { id: string; item: string; location: string; notes: string | null; tag: string | null; expiration: string | null; expires: string | null; daysLeft: number | null }
 export interface CardEquipGroup { category: string; noun: string; plural: string; showTag: boolean; location: string; items: CardEquipItem[] }
 export interface CardTask {
   code: string
@@ -131,7 +131,7 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
   const [loadError, setLoadError] = useState('')
   const [open, setOpen] = useState<Set<string>>(new Set())
   const [editing, setEditing] = useState<string | null>(null) // equipment id, or 'new:<category>'
-  const [form, setForm] = useState({ item: '', tag: '', date: '' })
+  const [form, setForm] = useState({ item: '', where: '', tag: '', date: '', notes: '' })
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
 
   // Always pull the live list on open, so an old chat from history shows today's real state.
@@ -177,20 +177,21 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
   // ── Equipment edits ──
   function startEdit(it: CardEquipItem) {
     setEditing(it.id); setConfirmRemove(null); setNote(null)
-    setForm({ item: it.item, tag: it.tag || '', date: it.expiration || '' })
+    setForm({ item: it.item, where: it.location, tag: it.tag || '', date: it.expiration || '', notes: it.notes || '' })
   }
   function startAdd(g: CardEquipGroup) {
     setEditing(`new:${g.category}`); setConfirmRemove(null); setNote(null)
-    setForm({ item: '', tag: '', date: '' })
+    setForm({ item: '', where: '', tag: '', date: '', notes: '' })
   }
   async function saveEquipment(g: CardEquipGroup, it: CardEquipItem | null) {
     if (busy) return
     const name = form.item.trim()
     if (!it && !name) { setNote({ text: `Give the ${g.noun} a name first.`, ok: false }); return }
-    if (it && form.tag.trim() === (it.tag || '') && form.date === (it.expiration || '')) { setEditing(null); return }
+    if (it && form.tag.trim() === (it.tag || '') && form.date === (it.expiration || '') && form.notes.trim() === (it.notes || '')) { setEditing(null); return }
+    // '' clears a tag or note; null leaves it alone
     const change = it
-      ? { id: it.id, category: g.category, tag: g.showTag && form.tag.trim() ? form.tag.trim() : null, expiration_date: form.date || null }
-      : { category: g.category, location: g.location, item: name, tag: form.tag.trim() || null, expiration_date: form.date || null }
+      ? { id: it.id, category: g.category, tag: g.showTag ? form.tag.trim() : null, expiration_date: form.date || null, notes: form.notes.trim() }
+      : { category: g.category, location: form.where.trim() || g.location, item: name, tag: form.tag.trim() || null, expiration_date: form.date || null, notes: form.notes.trim() || null }
     setBusy(it ? it.id : 'new'); setNote(null)
     try {
       const { ok, j } = await post({ action: 'equipment', changes: [change] })
@@ -225,11 +226,13 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
     return (
       <div key={it ? it.id : 'new'} style={{ padding: '0.65rem 0', borderBottom: LINE }}>
         {it
-          ? <div style={{ fontSize: '0.92rem', fontWeight: 600, color: '#f8fafc', marginBottom: '0.5rem' }}>{it.item}</div>
+          ? <div style={{ fontSize: '0.92rem', fontWeight: 600, color: '#f8fafc', marginBottom: '0.5rem' }}>{it.item}{it.location && it.location !== g.location ? <span style={{ fontWeight: 400, color: MUTED }}> · {it.location}</span> : null}</div>
           : <label style={{ display: 'block', marginBottom: '0.5rem' }}>
               <span style={{ display: 'block', fontSize: '0.72rem', color: MUTED, marginBottom: '0.2rem' }}>New {g.noun}</span>
               <input autoFocus value={form.item} onChange={e => setForm({ ...form, item: e.target.value })} style={inputStyle}
-                placeholder={g.category.toLowerCase() === 'ecmo' ? 'e.g. ECMO 3 circuit' : g.category.toLowerCase() === 'cart' ? 'e.g. Cart 4' : 'Name'} />
+                placeholder={g.category.toLowerCase() === 'ecmo' ? 'e.g. ECMO 3/8" Vital Flow' : g.category.toLowerCase() === 'cart' ? 'e.g. Cart #4' : 'Name'} />
+              <span style={{ display: 'block', fontSize: '0.72rem', color: MUTED, margin: '0.5rem 0 0.2rem' }}>Where (optional)</span>
+              <input value={form.where} onChange={e => setForm({ ...form, where: e.target.value })} style={inputStyle} placeholder="e.g. CTICU, PICU, OR carts" />
             </label>}
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
           {g.showTag && (
@@ -243,6 +246,10 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
             <input type="date" value={form.date} onChange={e => setForm({ ...form, date: e.target.value })} style={inputStyle} />
           </label>
         </div>
+        <label style={{ display: 'block', marginTop: '0.5rem' }}>
+          <span style={{ display: 'block', fontSize: '0.72rem', color: MUTED, marginBottom: '0.2rem' }}>Note (optional)</span>
+          <input value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} style={inputStyle} placeholder="e.g. Expiration is for cannulas" />
+        </label>
         <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.6rem', flexWrap: 'wrap' }}>
           <button onClick={() => saveEquipment(g, it)} disabled={saving} style={{ ...btn('primary'), opacity: saving ? 0.6 : 1 }}>{saving ? 'Saving…' : 'Save'}</button>
           <button onClick={() => { setEditing(null); setConfirmRemove(null) }} disabled={saving} style={btn('plain')}>Cancel</button>
@@ -265,7 +272,8 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
       {g.items.map(it => {
         if (editing === it.id) return editForm(g, it)
         const tone = expiryTone(it.daysLeft)
-        const details = [g.showTag ? (it.tag ? `Tag ${it.tag}` : 'No tag') : null, it.expires ? `Exp ${it.expires}` : 'No expiration date'].filter(Boolean).join(' · ')
+        const showWhere = it.location && it.location !== g.location && !it.item.toLowerCase().includes(it.location.toLowerCase())
+        const details = [showWhere ? it.location : null, g.showTag ? (it.tag ? `Tag ${it.tag}` : 'No tag') : null, it.expires ? `Exp ${it.expires}` : 'No expiration date'].filter(Boolean).join(' · ')
         return (
           <button key={it.id} onClick={() => startEdit(it)} style={{
             display: 'flex', alignItems: 'center', gap: '0.6rem', width: '100%', minHeight: 46, padding: '0.4rem 0',
@@ -274,6 +282,7 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
             <span style={{ flex: 1, minWidth: 0 }}>
               <span style={{ display: 'block', fontSize: '0.92rem', color: '#e2e8f0', lineHeight: 1.3 }}>{it.item}</span>
               <span style={{ display: 'block', fontSize: '0.74rem', color: it.expires ? MUTED : '#fcd34d', marginTop: '0.1rem' }}>{details}</span>
+              {it.notes && <span style={{ display: 'block', fontSize: '0.72rem', color: '#94a3b8', fontStyle: 'italic', marginTop: '0.1rem' }}>{it.notes}</span>}
             </span>
             {tone && it.daysLeft != null && <Pill text={expiryLabel(it.daysLeft)} tone={tone} />}
             <Pencil />

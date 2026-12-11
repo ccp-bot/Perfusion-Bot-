@@ -553,12 +553,13 @@ export async function updateEquipment(groupId: string, changes: EquipmentChange[
     if (existing) {
       const patch: any = { updated_by: updatedBy, updated_at: nowIso }
       const diffs: string[] = []
-      if (c.tag != null && c.tag !== '' && c.tag !== existing.tag) { patch.tag = c.tag; diffs.push(`tag ${existing.tag || '—'} → ${c.tag}`) }
+      // '' clears a tag or note (card editor); null leaves it alone (chat)
+      if (c.tag != null && (c.tag || null) !== (existing.tag || null)) { patch.tag = c.tag || null; diffs.push(`tag ${existing.tag || '—'} → ${c.tag || '—'}`) }
       if (c.expiration_date && c.expiration_date !== existing.expiration_date) {
         patch.expiration_date = c.expiration_date
         diffs.push(`exp ${existing.expiration_date ? mdy(existing.expiration_date) : '—'} → ${mdy(c.expiration_date)}`)
       }
-      if (c.notes != null && c.notes !== '' && c.notes !== existing.notes) { patch.notes = c.notes; diffs.push('notes updated') }
+      if (c.notes != null && (c.notes || null) !== (existing.notes || null)) { patch.notes = c.notes || null; diffs.push(c.notes ? 'note updated' : 'note cleared') }
       if (c.category && c.category !== existing.category) { patch.category = c.category; diffs.push(`now under ${c.category}`) }
       if (!diffs.length) { updatedLines.push(`${existing.location} · ${existing.item} — no change (already tag ${existing.tag || '—'}, exp ${existing.expiration_date ? mdy(existing.expiration_date) : '—'})`); continue }
       const { error } = await tasksDb.from('equipment_items').update(patch).eq('id', existing.id).eq('group_id', groupId)
@@ -637,6 +638,8 @@ export interface CardEquip { id: string; location: string; item: string; tag: st
 export interface CardEquipItem {
   id: string
   item: string
+  location: string                  // CTICU, PICU, OR carts
+  notes: string | null              // e.g. Expiration is for cannulas
   tag: string | null
   expiration: string | null         // YYYY-MM-DD, for the date picker
   expires: string | null            // '3/31/27', for display
@@ -665,9 +668,9 @@ export function buildEquipGroup(category: string, equipment: Equipment[], today:
   const kind = equipKind(category)
   const items = equipment
     .filter(e => (e.category || '').toLowerCase() === category.toLowerCase())
-    .sort((a, b) => a.item.localeCompare(b.item, undefined, { numeric: true }))
+    .sort((a, b) => a.location.localeCompare(b.location, undefined, { numeric: true }) || a.item.localeCompare(b.item, undefined, { numeric: true }))
     .map(e => ({
-      id: e.id, item: e.item, tag: e.tag,
+      id: e.id, item: e.item, location: e.location, notes: e.notes || null, tag: e.tag,
       expiration: isValidDate(e.expiration_date) ? e.expiration_date : null,
       expires: isValidDate(e.expiration_date) ? shortMdy(e.expiration_date) : null,
       daysLeft: isValidDate(e.expiration_date) ? diffDays(e.expiration_date, today) : null,

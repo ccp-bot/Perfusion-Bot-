@@ -83,7 +83,8 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
   equipment expiring in 30 days. Tapping a task logs who + when; tapping your own check from today unchecks it.
   Task codes (D-01…) are internal only — staff see names. Tasks with an equipment_category (Check ECMOs → ECMO,
   Check carts → Cart, Check liver set up → Liver) open a dropdown when the name is tapped: each item with its
-  expiration (and tag for carts); tap an item to edit, or add/remove — saves to equipment_items (the master list). Typing still works: "checked the carts" logs who + when. "ECMO 2 oxygenator swapped, tag 5520, exp 6/30/27"
+  expiration (and tag for carts), location (CTICU/PICU/OR carts) and note; tap an item to edit date/tag/note,
+  or add/remove — saves to equipment_items (the master list). COR is the master; the Excel sheet is import/export only. Typing still works: "checked the carts" logs who + when. "ECMO 2 oxygenator swapped, tag 5520, exp 6/30/27"
   updates equipment; a pasted equipment list is loaded as new items. "undo" removes your last log.
   Due rules: daily = each day in weekdays; weekly = its day (done earlier that Mon–Sun week counts);
   quarterly = first full Mon–Sun week of Jan/Apr/Jul/Oct (done from the 1st counts). One completion clears a backlog.
