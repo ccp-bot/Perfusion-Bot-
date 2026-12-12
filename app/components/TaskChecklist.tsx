@@ -33,6 +33,7 @@ export interface CardData {
   done: number
   total: number
   setUp: boolean
+  exportHint?: boolean
 }
 
 const GREEN = '#22c55e'
@@ -133,6 +134,8 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
   const [editing, setEditing] = useState<string | null>(null) // equipment id, or 'new:<category>'
   const [form, setForm] = useState({ item: '', where: '', tag: '', date: '', notes: '' })
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
+  const [exporting, setExporting] = useState<string | null>(null)              // month being built
+  const [prepared, setPrepared] = useState<{ month: string; file: File } | null>(null) // phone: ready to share
 
   // Always pull the live list on open, so an old chat from history shows today's real state.
   const refresh = useCallback(async () => {
@@ -212,6 +215,59 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
     setBusy(null)
   }
 
+  // ── Excel export ──
+  // Desktop: one tap downloads. Phone: first tap builds the file, second tap opens the share sheet
+  // (Save to Files, Mail, AirDrop…) — iPhone only allows the share sheet straight from a tap.
+  const isPhone = typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)
+  function monthKey(offset: number): string {
+    const [y, m] = (data?.today || new Date().toISOString().slice(0, 10)).split('-').map(Number)
+    const d = new Date(Date.UTC(y, m - 1 + offset, 1))
+    return d.toISOString().slice(0, 7)
+  }
+  function monthLabel(key: string): string {
+    const [y, m] = key.split('-').map(Number)
+    return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+  }
+  async function exportMonth(month: string) {
+    if (!groupId || exporting) return
+    setExporting(month); setNote(null); setPrepared(null)
+    try {
+      const r = await fetch(`/api/daily-tasks/export?groupId=${encodeURIComponent(groupId)}&month=${month}`)
+      if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || "Couldn't build the spreadsheet.") }
+      const blob = await r.blob()
+      const cd = r.headers.get('Content-Disposition') || ''
+      const utf = cd.match(/filename\*=UTF-8''([^;]+)/i), plain = cd.match(/filename="([^"]+)"/i)
+      const name = (utf ? decodeURIComponent(utf[1]) : plain ? plain[1] : '') || `Daily Checklist ${monthLabel(month)}.xlsx`
+      const file = new File([blob], name, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+      const nav: any = navigator
+      if (isPhone && nav.canShare && nav.canShare({ files: [file] })) {
+        setPrepared({ month, file })
+      } else {
+        const a = document.createElement('a')
+        a.href = URL.createObjectURL(file); a.download = name
+        document.body.appendChild(a); a.click(); a.remove()
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000)
+        setNote({ text: `Downloaded ${name}`, ok: true })
+      }
+    } catch (e: any) {
+      setNote({ text: e?.message || "Couldn't export. Try again.", ok: false })
+    }
+    setExporting(null)
+  }
+  async function sharePrepared() {
+    if (!prepared) return
+    try {
+      await (navigator as any).share({ files: [prepared.file], title: prepared.file.name })
+      setNote({ text: `Saved ${prepared.file.name}`, ok: true })
+      setPrepared(null)
+    } catch (e: any) {
+      if (e?.name !== 'AbortError') {
+        // Share sheet refused: open the file instead (iPhone shows it with its own share button)
+        window.location.href = URL.createObjectURL(prepared.file)
+      }
+    }
+  }
+
   if (!data) {
     return <div style={{ fontSize: '0.85rem', color: loadError ? '#fca5a5' : MUTED, padding: '0.25rem 0' }}>{loadError || 'Loading checklist…'}</div>
   }
@@ -219,6 +275,33 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
   const pct = data.total ? Math.round((data.done / data.total) * 100) : 100
   const allDone = data.total > 0 && data.done === data.total
   const anyEquipment = [...data.daily, ...data.dueToday, ...data.overdue].some(t => t.equipment)
+
+  const exportRow = (
+    <div style={data.exportHint
+      ? { marginTop: '0.8rem', padding: '0.65rem 0.75rem', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 12 }
+      : { marginTop: '0.9rem', paddingTop: '0.6rem', borderTop: LINE }}>
+      <div style={{ fontSize: '0.74rem', color: MUTED, marginBottom: '0.45rem' }}>
+        {data.exportHint ? 'Your checklist as an Excel workbook — Daily log, Expiration dates, Equipment, Pump cleaning, Completion log.' : 'Export to Excel'}
+      </div>
+      {prepared ? (
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+          <button onClick={sharePrepared} style={btn('primary')}>Save {monthLabel(prepared.month)} spreadsheet</button>
+          <button onClick={() => setPrepared(null)} style={{ ...btn('plain'), border: 'none' }}>Cancel</button>
+        </div>
+      ) : (
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          {[0, -1].map(off => {
+            const key = monthKey(off)
+            return (
+              <button key={key} onClick={() => exportMonth(key)} disabled={!!exporting} style={{ ...btn(off === 0 && data.exportHint ? 'primary' : 'plain'), opacity: exporting && exporting !== key ? 0.5 : 1 }}>
+                {exporting === key ? 'Building…' : off === 0 ? `This month` : `Last month`}
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
 
   // ── Edit form (existing item or new one) ──
   const editForm = (g: CardEquipGroup, it: CardEquipItem | null) => {
@@ -373,6 +456,8 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
         <div style={{ width: `${pct}%`, height: '100%', background: allDone ? GREEN : RED, borderRadius: 3, transition: 'width 0.3s ease, background 0.3s ease' }} />
       </div>
 
+      {data.exportHint && exportRow}
+
       {!data.setUp && <div style={{ fontSize: '0.85rem', color: MUTED, marginTop: '0.8rem' }}>No daily tasks are set up for this department yet.</div>}
 
       {data.daily.length > 0 && (<><SectionLabel>Daily</SectionLabel>{data.daily.map(row)}</>)}
@@ -403,6 +488,7 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
       })}
 
       {note && <div style={{ fontSize: '0.78rem', color: note.ok ? '#86efac' : '#fcd34d', marginTop: '0.6rem' }}>{note.text}</div>}
+      {!data.exportHint && exportRow}
       <div style={{ fontSize: '0.74rem', color: MUTED, marginTop: '0.75rem', lineHeight: 1.45 }}>
         Tap the box when a task is done.{anyEquipment ? ' Tap a task’s name to see and edit its equipment.' : ''}
       </div>

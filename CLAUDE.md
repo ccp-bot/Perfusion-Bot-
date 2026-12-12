@@ -23,6 +23,7 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
 - app/lib/dailyTasks.ts — Daily Task Assistant: due/overdue rules, today's list, mark done, equipment updates
 - app/lib/taskAssistant.ts — Daily Task Assistant chat side: screens messages, fast paths, Claude tool calls
 - app/components/TaskChecklist.tsx — tap-to-check checklist card shown in chat for "What do I need to do today?"
+- app/lib/checklistExport.ts + app/api/daily-tasks/export/route.ts — Excel export of the checklist (exceljs)
 - supabase-daily-tasks.sql — tables + UC Davis task list for the Daily Task Assistant (run once in SQL Editor)
 - app/lib/supabase.ts — Supabase client
 - app/layout.tsx — root layout (dark background #080b12)
@@ -84,7 +85,11 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
   Task codes (D-01…) are internal only — staff see names. Tasks with an equipment_category (Check ECMOs → ECMO,
   Check carts → Cart, Check liver set up → Liver) open a dropdown when the name is tapped: each item with its
   expiration (and tag for carts), location (CTICU/PICU/OR carts) and note; tap an item to edit date/tag/note,
-  or add/remove — saves to equipment_items (the master list). COR is the master; the Excel sheet is import/export only. Typing still works: "checked the carts" logs who + when. "ECMO 2 oxygenator swapped, tag 5520, exp 6/30/27"
+  or add/remove — saves to equipment_items (the master list). COR is the master; the Excel sheet is import/export only.
+  Excel export: card buttons (This month / Last month) or "export checklist" in chat → GET /api/daily-tasks/export
+  ?groupId&month=YYYY-MM → workbook: Daily log (✓ who + time, red = missed), Expiration dates, Equipment by area,
+  Pump cleaning by quarter, Completion log. iPhone: first tap builds, second tap opens the share sheet (navigator.share
+  must run straight from a tap); desktop: one-tap download. Typing still works: "checked the carts" logs who + when. "ECMO 2 oxygenator swapped, tag 5520, exp 6/30/27"
   updates equipment; a pasted equipment list is loaded as new items. "undo" removes your last log.
   Due rules: daily = each day in weekdays; weekly = its day (done earlier that Mon–Sun week counts);
   quarterly = first full Mon–Sun week of Jan/Apr/Jul/Oct (done from the 1st counts). One completion clears a backlog.

@@ -24,6 +24,12 @@ const DONE_RE = /\b(done|did|finished|complete|completed|took out|taken out|empt
 const TASK_WORD_RE = /\b(7\s?(am|a\.m\.)|seven am|update|back-?up|stock|ecmos?|carts?|circuits?|qcs?|quality controls?|database|trash|garbage|pumps?|liver|neck cannula|bypass bag)\b/i
 const EQUIP_RE = /\b(expir\w*|exp|tags?|swap\w*|replaced|replacement|equipment (list|check)|lot number)\b/i
 const LIST_RE = /\b(to-?do|task list|checklist|due today|what'?s due|overdue|what'?s left|daily tasks|today'?s (list|tasks))\b/i
+const EXPORT_RE = /\b(export|download|excel|spreadsheet|xlsx)\b/i
+const EXPORT_WHAT_RE = /\b(checklist|daily log|log|tasks?|equipment|expirations?|list|sheet|workbook)\b/i
+export function isExportRequest(message: string): boolean {
+  const t = (message || '').trim()
+  return t.length < 120 && EXPORT_RE.test(t) && EXPORT_WHAT_RE.test(t) && !/\b(case|logbook|case notes)\b/i.test(t)
+}
 const UNDO_RE = /^\s*(undo|undo that|oops|scratch that|that was (a )?(mistake|wrong))\b/i
 
 function lastAssistantWasTask(messages: any[]): boolean {
@@ -36,7 +42,7 @@ function lastAssistantWasTask(messages: any[]): boolean {
 export function looksLikeTaskMessage(message: string, messages: any[]): boolean {
   const m = (message || '').trim()
   if (!m) return false
-  if (isTodayListRequest(m) || parseQuickDone(m)) return true
+  if (isTodayListRequest(m) || parseQuickDone(m) || isExportRequest(m)) return true
   if (lastAssistantWasTask(messages) && (m.length < 400 || EQUIP_RE.test(m))) return true
   return CODE_RE.test(m) || (DONE_RE.test(m) && TASK_WORD_RE.test(m)) || EQUIP_RE.test(m) || LIST_RE.test(m) || UNDO_RE.test(m)
 }
@@ -214,13 +220,14 @@ export async function handleTaskMessage(input: TaskMessageInput): Promise<TaskRe
   const { anthropic, message, messages, groupId, userId, userEmail } = input
   if (!groupId || !message || !looksLikeTaskMessage(message, messages)) return null
   const tag = (s: string): TaskReply => ({ text: `${s}${TASK_MARKER}` })
-  const checklist = async (): Promise<TaskReply> => {
+  const checklist = async (exportHint = false): Promise<TaskReply> => {
     const { card, text } = await getChecklist(groupId, userEmail)
-    return card.setUp ? { text: `${text}${TASK_MARKER}`, card } : tag(text)
+    return card.setUp ? { text: `${text}${TASK_MARKER}`, card: exportHint ? { ...card, exportHint: true } : card } : tag(text)
   }
 
   try {
     // Fast path: today's list
+    if (isExportRequest(message)) return await checklist(true) // the card carries the Excel buttons
     if (isTodayListRequest(message)) return await checklist()
 
     const state = await loadGroupState(groupId)

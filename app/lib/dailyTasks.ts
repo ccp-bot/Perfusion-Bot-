@@ -367,7 +367,7 @@ export function formatTodayList(list: TodayList): string {
 // ── Database ───────────────────────────────────────────────────
 export class TaskSetupError extends Error {}
 
-function setupCheck(error: any) {
+export function setupCheck(error: any) {
   if (!error) return
   const msg = String(error.message || error)
   if (error.code === '42P01' || error.code === 'PGRST205' || /does not exist|could not find the table/i.test(msg)) {
@@ -687,6 +687,7 @@ export interface CardData {
   done: number
   total: number
   setUp: boolean
+  exportHint?: boolean              // they asked to export → card shows the Excel buttons up top
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
