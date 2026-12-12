@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import {
   getChecklist, getCardData, markTasksDone, uncheckTask, updateEquipment, removeEquipment, undoLastCompletion, resolveName, zonedToUtc,
-  TaskSetupError, type EquipmentChange,
+  canManageEquipment, ADD_REMOVE_DENIED, TaskSetupError, type EquipmentChange,
 } from '../../lib/dailyTasks'
 
 // Daily Task Assistant — the same bot actions COR uses in chat, as plain API calls.
@@ -12,7 +12,8 @@ import {
 // POST /api/daily-tasks  { action: 'complete',  groupId, taskCodes: ['D-03'], userId, userEmail, doneBy?, completedAtLocal? }
 // POST /api/daily-tasks  { action: 'uncheck',   groupId, taskCode: 'D-03', userEmail }   (only your own check from today)
 // POST /api/daily-tasks  { action: 'equipment', groupId, changes: [{ id?, category?, location, item, tag?, expiration_date? }], userId, userEmail }
-// POST /api/daily-tasks  { action: 'removeEquipment', groupId, id, userEmail }
+// POST /api/daily-tasks  { action: 'removeEquipment', groupId, id, userId, userEmail }
+// Adding (a change with no id) and removing equipment: owners/admins only, checked here against group_members.
 // POST /api/daily-tasks  { action: 'undo',      groupId, userEmail, taskCode? }
 // complete / uncheck / equipment / removeEquipment also return the refreshed { card }.
 
@@ -26,7 +27,7 @@ export async function GET(req: NextRequest) {
   const groupId = sp.get('groupId')
   if (!groupId) return NextResponse.json({ error: 'Missing groupId' }, { status: 400 })
   try {
-    const { card, text } = await getChecklist(groupId, sp.get('userEmail'))
+    const { card, text } = await getChecklist(groupId, { userId: sp.get('userId'), email: sp.get('userEmail') })
     return NextResponse.json({ card, text })
   } catch (e) { return fail(e) }
 }
@@ -35,6 +36,7 @@ export async function POST(req: NextRequest) {
   const body = await req.json()
   const { action, groupId, userId, userEmail } = body
   if (!groupId) return NextResponse.json({ error: 'Missing groupId' }, { status: 400 })
+  const who = { userId, email: userEmail }
   try {
     if (action === 'complete') {
       const codes: string[] = Array.isArray(body.taskCodes) ? body.taskCodes : body.taskCode ? [body.taskCode] : []
@@ -46,28 +48,31 @@ export async function POST(req: NextRequest) {
         groupId, taskCodes: codes, doneByName: doneBy, doneByUserId: doneBy === me ? userId : null,
         loggedByEmail: userEmail, completedAt, note: body.note || null,
       })
-      return NextResponse.json({ success: true, message, card: await getCardData(groupId, userEmail) })
+      return NextResponse.json({ success: true, message, card: await getCardData(groupId, who) })
     }
 
     if (action === 'uncheck') {
       if (!body.taskCode) return NextResponse.json({ error: 'Missing taskCode' }, { status: 400 })
       const message = await uncheckTask(groupId, String(body.taskCode), userEmail)
       const ok = message.startsWith('Unchecked')
-      return NextResponse.json({ success: ok, message, card: await getCardData(groupId, userEmail) }, { status: ok ? 200 : 409 })
+      return NextResponse.json({ success: ok, message, card: await getCardData(groupId, who) }, { status: ok ? 200 : 409 })
     }
 
     if (action === 'equipment') {
       const changes: EquipmentChange[] = Array.isArray(body.changes) ? body.changes : []
       if (!changes.length) return NextResponse.json({ error: 'Missing changes' }, { status: 400 })
-      const message = await updateEquipment(groupId, changes, await resolveName(userId, userEmail))
-      const ok = !/isn't a date|I need its location/.test(message)
-      return NextResponse.json({ success: ok, message, card: await getCardData(groupId, userEmail) }, { status: ok ? 200 : 422 })
+      const canAdd = await canManageEquipment(groupId, who)
+      const message = await updateEquipment(groupId, changes, await resolveName(userId, userEmail), canAdd)
+      const denied = message.includes(ADD_REMOVE_DENIED)
+      const ok = !denied && !/isn't a date|I need its location/.test(message)
+      return NextResponse.json({ success: ok, message, card: await getCardData(groupId, who) }, { status: denied ? 403 : ok ? 200 : 422 })
     }
 
     if (action === 'removeEquipment') {
       if (!body.id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })
+      if (!(await canManageEquipment(groupId, who))) return NextResponse.json({ error: ADD_REMOVE_DENIED, message: ADD_REMOVE_DENIED }, { status: 403 })
       const message = await removeEquipment(groupId, String(body.id))
-      return NextResponse.json({ success: true, message, card: await getCardData(groupId, userEmail) })
+      return NextResponse.json({ success: true, message, card: await getCardData(groupId, who) })
     }
 
     if (action === 'undo') {

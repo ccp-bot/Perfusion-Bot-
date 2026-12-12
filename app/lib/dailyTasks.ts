@@ -10,6 +10,7 @@
 import { createClient } from '@supabase/supabase-js'
 
 export const DEPT_TZ = process.env.DEPT_TIMEZONE || 'America/Los_Angeles'
+const SUPER_OWNER = 'cliftonmarschel@gmail.com'
 export const EXPIRY_WINDOW_DAYS = 30
 const LOOKBACK_DAYS = 400 // how far back we look for missed occurrences (covers a full quarterly cycle)
 
@@ -546,7 +547,7 @@ export interface EquipmentChange {
 const norm = (s?: string | null) => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 
 /** Action 3 — update equipment (new tag / expiration when swapped) or add new items. */
-export async function updateEquipment(groupId: string, changes: EquipmentChange[], updatedBy: string): Promise<string> {
+export async function updateEquipment(groupId: string, changes: EquipmentChange[], updatedBy: string, canAdd = true): Promise<string> {
   const state = await loadGroupState(groupId)
   const byId: Record<string, Equipment> = {}
   for (const e of state.equipment) byId[e.id] = e
@@ -580,6 +581,7 @@ export async function updateEquipment(groupId: string, changes: EquipmentChange[
       setupCheck(error)
       updatedLines.push(`${existing.location} · ${existing.item} — ${diffs.join('; ')}`)
     } else {
+      if (!canAdd) { if (!problems.includes(ADD_REMOVE_DENIED)) problems.push(ADD_REMOVE_DENIED); continue }
       if (!c.location || !c.item) { problems.push('To add a new item I need its location and what it is.'); continue }
       const row: any = {
         group_id: groupId, location: c.location.trim(), item: c.item.trim(),
@@ -704,11 +706,12 @@ export interface CardData {
   total: number
   setUp: boolean
   exportHint?: boolean              // they asked to export → card shows the Excel buttons up top
+  canManage: boolean                // owner/admin → may add and remove equipment (everyone may edit)
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
-export function buildCardData(list: TodayList, todayLogs: { task_id: string; logged_by_email: string | null }[], myEmail: string | null | undefined, setUp = true, equipment: Equipment[] = []): CardData {
+export function buildCardData(list: TodayList, todayLogs: { task_id: string; logged_by_email: string | null }[], myEmail: string | null | undefined, setUp = true, equipment: Equipment[] = [], canManage = false): CardData {
   const { today } = list
   const me = (myEmail || '').toLowerCase()
   const myToday = new Set(todayLogs.filter(l => me && (l.logged_by_email || '').toLowerCase() === me).map(l => l.task_id))
@@ -752,25 +755,46 @@ export function buildCardData(list: TodayList, todayLogs: { task_id: string; log
     done: all.filter(t => t.status === 'done').length,
     total: all.length,
     setUp,
+    canManage,
   }
 }
 function cap(s: string): string { return s.charAt(0).toUpperCase() + s.slice(1) }
 /** '12/8/26' — compact date for the card */
 function shortMdy(s: string): string { const [y, m, d] = s.split('-').map(Number); return `${m}/${d}/${String(y).slice(2)}` }
 
+export interface Who { userId?: string | null; email?: string | null }
+
+/** Owners and admins of the group (and the platform owner) may add and remove equipment. Everyone may edit. */
+export async function canManageEquipment(groupId: string, who: Who): Promise<boolean> {
+  const email = (who.email || '').toLowerCase()
+  if (email === SUPER_OWNER) return true
+  const rows: any[] = []
+  if (who.userId) {
+    const { data } = await tasksDb.from('group_members').select('role').eq('group_id', groupId).eq('user_id', who.userId)
+    rows.push(...(data || []))
+  }
+  if (email) {
+    const { data } = await tasksDb.from('group_members').select('role').eq('group_id', groupId).ilike('email', email)
+    rows.push(...(data || []))
+  }
+  return rows.some(r => r.role === 'owner' || r.role === 'admin')
+}
+
 /** Card data + plain-text version for a group, as seen by one user (so they can uncheck their own taps). */
-export async function getChecklist(groupId: string, userEmail?: string | null, now = new Date()): Promise<{ card: CardData; text: string }> {
-  const { state, list, text } = await getTodayList(groupId, now)
+export async function getChecklist(groupId: string, who: Who = {}, now = new Date()): Promise<{ card: CardData; text: string }> {
+  const [{ state, list, text }, manage] = await Promise.all([getTodayList(groupId, now), canManageEquipment(groupId, who)])
   const { data, error } = await tasksDb.from('task_completions')
     .select('task_id, logged_by_email')
     .eq('group_id', groupId)
     .eq('completed_on', list.today)
   setupCheck(error)
-  return { card: buildCardData(list, (data || []) as any[], userEmail, state.tasks.length > 0 || state.equipment.length > 0, state.equipment), text }
+  return { card: buildCardData(list, (data || []) as any[], who.email, state.tasks.length > 0 || state.equipment.length > 0, state.equipment, manage), text }
 }
-export async function getCardData(groupId: string, userEmail?: string | null, now = new Date()): Promise<CardData> {
-  return (await getChecklist(groupId, userEmail, now)).card
+export async function getCardData(groupId: string, who: Who = {}, now = new Date()): Promise<CardData> {
+  return (await getChecklist(groupId, who, now)).card
 }
+
+export const ADD_REMOVE_DENIED = 'Only owners and admins can add or remove equipment. You can still edit dates, tags and notes.'
 
 /** Uncheck — remove today's log of a task, only if this user logged it. */
 export async function uncheckTask(groupId: string, taskCode: string, userEmail: string | null | undefined, now = new Date()): Promise<string> {

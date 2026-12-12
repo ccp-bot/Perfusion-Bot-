@@ -34,6 +34,7 @@ export interface CardData {
   total: number
   setUp: boolean
   exportHint?: boolean
+  canManage?: boolean // owner/admin: may add and remove equipment
 }
 
 const GREEN = '#22c55e'
@@ -172,12 +173,12 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
   const refresh = useCallback(async () => {
     if (!groupId) return
     try {
-      const r = await fetch(`/api/daily-tasks?groupId=${encodeURIComponent(groupId)}&userEmail=${encodeURIComponent(userEmail || '')}`)
+      const r = await fetch(`/api/daily-tasks?groupId=${encodeURIComponent(groupId)}&userId=${encodeURIComponent(userId || '')}&userEmail=${encodeURIComponent(userEmail || '')}`)
       const j = await r.json()
       if (j.card) { setData(j.card); setLoadError('') }
       else if (j.error) setLoadError(j.error)
     } catch { if (!initial) setLoadError("Couldn't load the checklist. Check your connection.") }
-  }, [groupId, userEmail, initial])
+  }, [groupId, userId, userEmail, initial])
   useEffect(() => { refresh() }, [refresh])
 
   async function post(body: any): Promise<{ ok: boolean; j: any }> {
@@ -367,7 +368,7 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
         <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.6rem', flexWrap: 'wrap' }}>
           <button onClick={() => saveEquipment(g, it)} disabled={saving} style={{ ...btn('primary'), opacity: saving ? 0.6 : 1 }}>{saving ? 'Saving…' : 'Save'}</button>
           <button onClick={() => { setEditing(null); setConfirmRemove(null) }} disabled={saving} style={btn('plain')}>Cancel</button>
-          {it && (
+          {it && data.canManage && (
             <button onClick={() => remove(it)} disabled={saving} style={{ ...btn('danger'), border: 'none', padding: '0.45rem 0.2rem', marginLeft: 'auto' }}>
               {confirmRemove === it.id ? 'Tap again to remove' : 'Remove'}
             </button>
@@ -396,7 +397,7 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
           </button>
         )
       })}
-      {editing === `new:${g.category}`
+      {!data.canManage ? null : editing === `new:${g.category}`
         ? editForm(g, null)
         : <button onClick={() => startAdd(g)} style={{ background: 'transparent', border: 'none', color: '#93c5fd', fontSize: '0.85rem', fontWeight: 600, padding: '0.55rem 0 0.15rem', cursor: 'pointer', fontFamily: 'inherit' }}>
             + Add {g.noun}
@@ -434,10 +435,6 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
     // Task with equipment: box checks it off, name opens the dropdown
     const g = t.equipment
     const isOpen = open.has(t.code)
-    const expired = g.items.filter(i => i.expiredNoDate || (i.daysLeft != null && i.daysLeft < 0)).length
-    const flagged = g.items.filter(i => i.expiredNoDate || (i.daysLeft != null && i.daysLeft <= 30)).length
-    const summary = `${g.items.length} ${g.items.length === 1 ? g.noun : g.plural}` +
-      (expired ? ` · ${expired} expired` : flagged ? ` · ${flagged} expiring soon` : '')
     return (
       <div key={t.code} style={{ borderBottom: LINE }}>
         <div style={{ display: 'flex', alignItems: 'center', minHeight: 48 }}>
@@ -451,9 +448,7 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
           }}>
             <span style={{ flex: 1, minWidth: 0 }}>
               {name}
-              <span style={{ display: 'block', fontSize: '0.74rem', color: expired ? '#fca5a5' : flagged ? '#fcd34d' : MUTED, marginTop: '0.12rem' }}>
-                {t.caption ? `${t.caption} · ${summary}` : summary}
-              </span>
+              {t.caption && <span style={{ display: 'block', fontSize: '0.74rem', color: MUTED, marginTop: '0.12rem' }}>{t.caption}</span>}
             </span>
             {overdue && <Pill text={`${t.daysOverdue} day${t.daysOverdue === 1 ? '' : 's'} late`} tone="red" />}
             <Chevron open={isOpen} />

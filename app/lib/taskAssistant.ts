@@ -12,7 +12,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import {
   DEPT_TZ, localDate, localTime, addDays, zonedToUtc, normalizeCode, shortDay,
-  getTodayList, getChecklist, loadGroupState, markTasksDone, updateEquipment, undoLastCompletion, resolveName,
+  getTodayList, getChecklist, loadGroupState, markTasksDone, updateEquipment, undoLastCompletion, resolveName, canManageEquipment,
   formatEquipment, taskStatus, TaskSetupError, NOT_SET_UP, type GroupState, type EquipmentChange, type CardData,
 } from './dailyTasks'
 
@@ -221,7 +221,7 @@ export async function handleTaskMessage(input: TaskMessageInput): Promise<TaskRe
   if (!groupId || !message || !looksLikeTaskMessage(message, messages)) return null
   const tag = (s: string): TaskReply => ({ text: `${s}${TASK_MARKER}` })
   const checklist = async (exportHint = false): Promise<TaskReply> => {
-    const { card, text } = await getChecklist(groupId, userEmail)
+    const { card, text } = await getChecklist(groupId, { userId, email: userEmail })
     return card.setUp ? { text: `${text}${TASK_MARKER}`, card: exportHint ? { ...card, exportHint: true } : card } : tag(text)
   }
 
@@ -297,7 +297,7 @@ export async function handleTaskMessage(input: TaskMessageInput): Promise<TaskRe
               notes: c.notes ? String(c.notes) : null,
             }
           })
-          parts.push(changes.length ? await updateEquipment(groupId, changes, userName) : 'I didn\'t catch which item or what changed. Try: "ECMO 2 oxygenator swapped, tag 5520, exp 6/30/27".')
+          parts.push(changes.length ? await updateEquipment(groupId, changes, userName, await canManageEquipment(groupId, { userId, email: userEmail })) : 'I didn\'t catch which item or what changed. Try: "ECMO 2 oxygenator swapped, tag 5520, exp 6/30/27".')
           break
         }
         case 'show_equipment': {
