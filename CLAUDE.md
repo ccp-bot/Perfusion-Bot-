@@ -85,7 +85,10 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
   Task codes (D-01…) are internal only — staff see names. Tasks with an equipment_category (Check ECMOs → ECMO,
   Check carts → Cart, Check liver set up → Liver) open a dropdown when the name is tapped: each item with its
   expiration (and tag for carts), location (CTICU/PICU/OR carts) and note; tap an item to edit date/tag/note,
-  or add/remove — saves to equipment_items (the master list). COR is the master; the Excel sheet is import/export only.
+  or add/remove — saves to equipment_items (the master list). Item layout: line 1 name + "Tag: 123" (green; amber for
+  Open/None), line 2 Exp · location · days badge, line 3 note. A CART with no expiration date counts as EXPIRED
+  (noDateMeansExpired) in the dropdown, expiring list, chat and Excel. equipment_items.sort_order orders items within a
+  location (e.g. TAVR bag right after Cart #2 (TAVR)); empty = by name. COR is the master; the Excel sheet is import/export only.
   Excel export: card buttons (This month / Last month) or "export checklist" in chat → GET /api/daily-tasks/export
   ?groupId&month=YYYY-MM → workbook: Daily log (✓ who + time, red = missed), Expiration dates, Equipment by area,
   Pump cleaning by quarter, Completion log. iPhone: first tap builds, second tap opens the share sheet (navigator.share

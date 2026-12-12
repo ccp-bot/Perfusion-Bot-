@@ -5,8 +5,8 @@
 
 import ExcelJS from 'exceljs'
 import {
-  tasksDb, hasServiceKey, setupCheck, TaskSetupError, loadGroupState, localDate, localTime, addDays, diffDays,
-  weekday, isValidDate, occurrencesBetween, firstFullWeekStart, type Task, type Equipment,
+  tasksDb, hasServiceKey, setupCheck, TaskSetupError, loadGroupState, localDate, localTime, addDays, diffDays, noDateMeansExpired,
+  weekday, isValidDate, occurrencesBetween, firstFullWeekStart, equipmentOrder, type Task, type Equipment,
 } from './dailyTasks'
 
 export interface CompletionRow {
@@ -60,6 +60,7 @@ export function equipStatus(e: Equipment, today: string): { status: string; days
     const d = diffDays(e.expiration_date, today)
     return { status: d < 0 ? 'Expired' : d <= 30 ? 'Expiring soon' : 'OK', daysLeft: d }
   }
+  if (noDateMeansExpired(e.category)) return { status: 'Expired', daysLeft: null } // a cart with no date is expired
   // "No expiration. Check that it's made." = genuinely has no date; anything else without a date needs checking
   if (/^\s*no expiration(?!\s+yet)/i.test(e.notes || '')) return { status: 'No expiration', daysLeft: null }
   return { status: 'Needs check', daysLeft: null }
@@ -177,7 +178,8 @@ export async function buildChecklistWorkbook(input: ExportInput): Promise<Buffer
   ex.addRow([])
   headerRow(ex, ['Area', 'Item', 'Tag', 'Expires', 'Days left', 'Status'])
   const rated = equipment.map(e => ({ e, ...equipStatus(e, today) })).filter(x => x.status !== 'No expiration')
-  rated.sort((a, b) => (a.daysLeft == null ? 1 : 0) - (b.daysLeft == null ? 1 : 0) || (a.daysLeft ?? 0) - (b.daysLeft ?? 0) || a.e.location.localeCompare(b.e.location) || a.e.item.localeCompare(b.e.item, undefined, { numeric: true }))
+  const sortKey = (x: { status: string; daysLeft: number | null }) => x.daysLeft ?? (x.status === 'Expired' ? -99999 : 99999)
+  rated.sort((a, b) => sortKey(a) - sortKey(b) || a.e.location.localeCompare(b.e.location) || a.e.item.localeCompare(b.e.item, undefined, { numeric: true }))
   for (const x of rated) {
     const row = ex.addRow([x.e.location, x.e.item, x.e.tag || '', isValidDate(x.e.expiration_date) ? xlDate(x.e.expiration_date) : '', x.daysLeft ?? '', x.status])
     font(row)
@@ -197,7 +199,7 @@ export async function buildChecklistWorkbook(input: ExportInput): Promise<Buffer
     const title = eqs.addRow([null, area])
     title.getCell(2).font = { name: 'Calibri', size: 12, bold: true }
     headerRow(eqs, [null, 'Item', 'Tag', 'Expires', 'Days left', 'Status', 'Notes'])
-    const items = equipment.filter(e => e.location === area).sort((a, b) => a.item.localeCompare(b.item, undefined, { numeric: true }))
+    const items = equipment.filter(e => e.location === area).sort(equipmentOrder)
     for (const e of items) {
       const st = equipStatus(e, today)
       const row = eqs.addRow([null, e.item, e.tag || '', isValidDate(e.expiration_date) ? xlDate(e.expiration_date) : '', st.daysLeft ?? '', st.status, e.notes || ''])

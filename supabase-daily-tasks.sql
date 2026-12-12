@@ -62,6 +62,7 @@ create table if not exists public.equipment_items (
   created_at       timestamptz not null default now()
 );
 alter table public.equipment_items add column if not exists category text;
+alter table public.equipment_items add column if not exists sort_order int;  -- order within a location; empty = by name
 create index if not exists equipment_items_group_exp_idx on public.equipment_items (group_id, expiration_date);
 
 -- Most recent completion of each task (what the due/overdue math runs on)

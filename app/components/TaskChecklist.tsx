@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 
-export interface CardEquipItem { id: string; item: string; location: string; notes: string | null; tag: string | null; expiration: string | null; expires: string | null; daysLeft: number | null }
+export interface CardEquipItem { id: string; item: string; location: string; notes: string | null; tag: string | null; expiration: string | null; expires: string | null; daysLeft: number | null; expiredNoDate?: boolean }
 export interface CardEquipGroup { category: string; noun: string; plural: string; showTag: boolean; location: string; items: CardEquipItem[] }
 export interface CardTask {
   code: string
@@ -22,7 +22,7 @@ export interface CardTask {
   mine: boolean
   equipment?: CardEquipGroup
 }
-export interface CardEquip { id: string; location: string; item: string; tag: string | null; expires: string | null; daysLeft: number }
+export interface CardEquip { id: string; location: string; item: string; tag: string | null; expires: string | null; daysLeft: number; noDate?: boolean }
 export interface CardData {
   today: string
   dateLabel: string
@@ -84,11 +84,42 @@ function Checkbox({ done, overdue, busy }: { done: boolean; overdue: boolean; bu
     </span>
   )
 }
-function Pill({ text, tone }: { text: string; tone: 'red' | 'amber' | 'grey' }) {
+function Pill({ text, tone, small }: { text: string; tone: 'red' | 'amber' | 'grey'; small?: boolean }) {
   const c = tone === 'red' ? { bg: 'rgba(230,57,70,0.16)', fg: '#fca5a5' }
     : tone === 'amber' ? { bg: 'rgba(245,158,11,0.16)', fg: '#fcd34d' }
     : { bg: 'rgba(255,255,255,0.07)', fg: '#94a3b8' }
-  return <span style={{ flexShrink: 0, fontSize: '0.7rem', fontWeight: 600, padding: '0.18rem 0.5rem', borderRadius: 999, background: c.bg, color: c.fg, whiteSpace: 'nowrap' }}>{text}</span>
+  return <span style={{ flexShrink: 0, fontSize: small ? '0.64rem' : '0.7rem', fontWeight: 600, padding: small ? '0.08rem 0.4rem' : '0.18rem 0.5rem', borderRadius: 999, background: c.bg, color: c.fg, whiteSpace: 'nowrap' }}>{text}</span>
+}
+
+// Tags that mean "no usable tag" — shown amber instead of green
+const TAG_NEEDS_ATTENTION = /^(open|none|broken|missing|n\/?a|-+)$/i
+
+/** One equipment item, three lines:  Name  Tag: 123456  /  Exp 1/4/27 · OR carts  [24 days]  /  note */
+function ItemLines({ item, tag, showTag, expires, daysLeft, where, notes, expiredNoDate }: {
+  item: string; tag: string | null; showTag: boolean; expires: string | null; daysLeft: number | null; where?: string | null; notes?: string | null
+  expiredNoDate?: boolean // a cart with no expiration date counts as expired
+}) {
+  if (expiredNoDate) daysLeft = -1
+  const tone = expiryTone(daysLeft)
+  const goodTag = !!tag && !TAG_NEEDS_ATTENTION.test(tag.trim())
+  return (
+    <span style={{ flex: 1, minWidth: 0 }}>
+      <span style={{ display: 'flex', alignItems: 'baseline', gap: '0.5rem', whiteSpace: 'nowrap' }}>
+        <span style={{ fontSize: '0.92rem', color: '#e2e8f0', lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{item}</span>
+        {showTag && (
+          <span style={{ flexShrink: 0, fontSize: '0.82rem', fontWeight: tag ? 600 : 400, color: !tag ? MUTED : goodTag ? '#4ade80' : '#fcd34d' }}>
+            {tag ? `Tag: ${tag}` : 'No tag'}
+          </span>
+        )}
+      </span>
+      <span style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', marginTop: '0.15rem' }}>
+        <span style={{ fontSize: '0.76rem', color: expires ? '#cbd5e1' : expiredNoDate ? '#fca5a5' : '#fcd34d' }}>{expires ? `Exp ${expires}` : 'No expiration date'}</span>
+        {where && <span style={{ fontSize: '0.74rem', color: MUTED }}>· {where}</span>}
+        {tone && daysLeft != null && <Pill text={expiryLabel(daysLeft)} tone={tone} small />}
+      </span>
+      {notes && <span style={{ display: 'block', fontSize: '0.72rem', color: '#94a3b8', fontStyle: 'italic', marginTop: '0.15rem' }}>{notes}</span>}
+    </span>
+  )
 }
 function Chevron({ open }: { open: boolean }) {
   return (
@@ -348,26 +379,19 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
 
   // ── Dropdown of a task's equipment ──
   const equipmentPanel = (g: CardEquipGroup) => (
-    <div style={{ margin: '0 0 0.7rem 2.35rem', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 12, padding: '0.15rem 0.75rem 0.5rem' }}>
+    <div style={{ margin: '0 0 0.7rem 0.5rem', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 12, padding: '0.15rem 0.75rem 0.5rem' }}>
       {g.items.length === 0 && editing !== `new:${g.category}` && (
         <div style={{ fontSize: '0.82rem', color: MUTED, padding: '0.6rem 0' }}>No {g.plural} on the list yet.</div>
       )}
       {g.items.map(it => {
         if (editing === it.id) return editForm(g, it)
-        const tone = expiryTone(it.daysLeft)
         const showWhere = it.location && it.location !== g.location && !it.item.toLowerCase().includes(it.location.toLowerCase())
-        const details = [showWhere ? it.location : null, g.showTag ? (it.tag ? `Tag ${it.tag}` : 'No tag') : null, it.expires ? `Exp ${it.expires}` : 'No expiration date'].filter(Boolean).join(' · ')
         return (
           <button key={it.id} onClick={() => startEdit(it)} style={{
-            display: 'flex', alignItems: 'center', gap: '0.6rem', width: '100%', minHeight: 46, padding: '0.4rem 0',
+            display: 'flex', alignItems: 'center', gap: '0.6rem', width: '100%', minHeight: 46, padding: '0.5rem 0',
             background: 'transparent', border: 'none', borderBottom: LINE, textAlign: 'left', cursor: 'pointer', color: 'inherit', font: 'inherit',
           }}>
-            <span style={{ flex: 1, minWidth: 0 }}>
-              <span style={{ display: 'block', fontSize: '0.92rem', color: '#e2e8f0', lineHeight: 1.3 }}>{it.item}</span>
-              <span style={{ display: 'block', fontSize: '0.74rem', color: it.expires ? MUTED : '#fcd34d', marginTop: '0.1rem' }}>{details}</span>
-              {it.notes && <span style={{ display: 'block', fontSize: '0.72rem', color: '#94a3b8', fontStyle: 'italic', marginTop: '0.1rem' }}>{it.notes}</span>}
-            </span>
-            {tone && it.daysLeft != null && <Pill text={expiryLabel(it.daysLeft)} tone={tone} />}
+            <ItemLines item={it.item} tag={it.tag} showTag={g.showTag} expires={it.expires} daysLeft={it.daysLeft} where={showWhere ? it.location : null} notes={it.notes} expiredNoDate={it.expiredNoDate} />
             <Pencil />
           </button>
         )
@@ -410,8 +434,8 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
     // Task with equipment: box checks it off, name opens the dropdown
     const g = t.equipment
     const isOpen = open.has(t.code)
-    const flagged = g.items.filter(i => i.daysLeft != null && i.daysLeft <= 30).length
-    const expired = g.items.filter(i => i.daysLeft != null && i.daysLeft < 0).length
+    const expired = g.items.filter(i => i.expiredNoDate || (i.daysLeft != null && i.daysLeft < 0)).length
+    const flagged = g.items.filter(i => i.expiredNoDate || (i.daysLeft != null && i.daysLeft <= 30)).length
     const summary = `${g.items.length} ${g.items.length === 1 ? g.noun : g.plural}` +
       (expired ? ` · ${expired} expired` : flagged ? ` · ${flagged} expiring soon` : '')
     return (
@@ -476,13 +500,8 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
             <span style={{ width: 26, display: 'flex', justifyContent: 'center', flexShrink: 0 }}>
               <span style={{ width: 9, height: 9, borderRadius: '50%', background: dot }} />
             </span>
-            <span style={{ flex: 1, minWidth: 0 }}>
-              <span style={{ display: 'block', fontSize: '0.95rem', color: '#e2e8f0', lineHeight: 1.3 }}>{eq.item}</span>
-              <span style={{ display: 'block', fontSize: '0.74rem', color: MUTED, marginTop: '0.12rem' }}>
-                {[eq.location, eq.tag ? `Tag ${eq.tag}` : null, eq.expires ? `Exp ${eq.expires}` : null].filter(Boolean).join(' · ')}
-              </span>
-            </span>
-            <Pill text={expiryLabel(eq.daysLeft)} tone={tone} />
+            <ItemLines item={eq.item} tag={eq.tag} showTag={!!eq.tag} expires={eq.expires} daysLeft={eq.daysLeft} expiredNoDate={eq.noDate}
+              where={eq.item.toLowerCase().includes(eq.location.toLowerCase()) ? null : eq.location} />
           </div>
         )
       })}

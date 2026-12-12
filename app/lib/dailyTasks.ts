@@ -58,6 +58,14 @@ export interface Equipment {
   updated_by: string | null
   updated_at: string | null
   category?: string | null // which task's dropdown it lives in (ECMO, Cart, Liver), or none
+  sort_order?: number | null // order within its location (e.g. TAVR bag right after Cart #2 (TAVR)); none → by name
+}
+
+/** Equipment order: by location, then sort_order (items without one go after), then name (Cart 2 before Cart 10). */
+export function equipmentOrder(a: Equipment, b: Equipment): number {
+  return a.location.localeCompare(b.location, undefined, { numeric: true })
+    || (a.sort_order ?? 1e9) - (b.sort_order ?? 1e9)
+    || a.item.localeCompare(b.item, undefined, { numeric: true })
 }
 
 export interface Occurrence {
@@ -215,7 +223,12 @@ export function nextDue(task: Task, today: string): string | null {
 
 // ── Today's list ───────────────────────────────────────────────
 export interface ListEntry { task: Task; status: TaskStatus; last: LastDone | null }
-export interface ExpiringEntry { eq: Equipment; daysLeft: number }
+export interface ExpiringEntry { eq: Equipment; daysLeft: number; noDate?: boolean } // noDate: a cart with no date = expired
+
+/** Carts with no expiration date count as expired (department rule). Other groups: no date = needs a check. */
+export function noDateMeansExpired(category?: string | null): boolean {
+  return (category || '').toLowerCase() === 'cart'
+}
 export interface TodayList {
   today: string
   daily: ListEntry[]
@@ -245,9 +258,9 @@ export function buildTodayList(tasks: Task[], lastDone: Record<string, LastDone>
     .filter(e => e.status.kind === 'overdue')
     .sort((a, b) => (b.status as any).days - (a.status as any).days)
   // 4. Equipment expiring within 30 days (already-expired included) — soonest first
-  const expiring = equipment
-    .filter(eq => isValidDate(eq.expiration_date) && diffDays(eq.expiration_date!, today) <= EXPIRY_WINDOW_DAYS)
-    .map(eq => ({ eq, daysLeft: diffDays(eq.expiration_date!, today) }))
+  const expiring: ExpiringEntry[] = equipment
+    .filter(eq => isValidDate(eq.expiration_date) ? diffDays(eq.expiration_date!, today) <= EXPIRY_WINDOW_DAYS : noDateMeansExpired(eq.category))
+    .map(eq => isValidDate(eq.expiration_date) ? { eq, daysLeft: diffDays(eq.expiration_date!, today) } : { eq, daysLeft: -99999, noDate: true })
     .sort((a, b) => a.daysLeft - b.daysLeft || a.eq.location.localeCompare(b.eq.location) || a.eq.item.localeCompare(b.eq.item))
 
   return { today, daily, dueToday, overdue, expiring }
@@ -276,7 +289,8 @@ export function equipmentLine(eq: Equipment): string {
   return `${bits}${tag}${exp}`
 }
 
-export function expiryPhrase(daysLeft: number): string {
+export function expiryPhrase(daysLeft: number, noDate = false): string {
+  if (noDate) return '**EXPIRED — no expiration date**'
   if (daysLeft < 0) return `**EXPIRED ${plural(-daysLeft, 'day')} ago**`
   if (daysLeft === 0) return '**Expires today**'
   if (daysLeft === 1) return '**1 day**'
@@ -355,7 +369,7 @@ export function formatTodayList(list: TodayList): string {
   // 4. Expiring equipment
   lines.push(`**Equipment expiring in the next ${EXPIRY_WINDOW_DAYS} days**`)
   if (list.expiring.length) {
-    for (const x of list.expiring) lines.push(`- ${expiryPhrase(x.daysLeft)} — ${equipmentLine(x.eq)}`)
+    for (const x of list.expiring) lines.push(`- ${expiryPhrase(x.daysLeft, x.noDate)} — ${equipmentLine(x.eq)}`)
   } else {
     lines.push(`- Nothing expiring in the next ${EXPIRY_WINDOW_DAYS} days`)
   }
@@ -608,7 +622,7 @@ export function formatEquipment(equipment: Equipment[], search?: string | null, 
   const out = [`**Equipment${words.length ? ` matching "${search}"` : ''}** · ${plural(rows.length, 'item')}`]
   for (const e of rows.slice(0, 80)) {
     const d = e.expiration_date ? diffDays(e.expiration_date, today) : null
-    const flag = d == null ? '' : d < 0 ? ' — **EXPIRED**' : d <= EXPIRY_WINDOW_DAYS ? ` — ${d === 0 ? '**expires today**' : `expires in ${plural(d, 'day')}`}` : ''
+    const flag = d == null ? (noDateMeansExpired(e.category) ? ' — **EXPIRED (no expiration date)**' : '') : d < 0 ? ' — **EXPIRED**' : d <= EXPIRY_WINDOW_DAYS ? ` — ${d === 0 ? '**expires today**' : `expires in ${plural(d, 'day')}`}` : ''
     out.push(`- ${equipmentLine(e)}${flag}`)
   }
   if (rows.length > 80) out.push(`- …and ${rows.length - 80} more — narrow it down (e.g. "show ECMO equipment")`)
@@ -634,7 +648,7 @@ export interface CardTask {
   mine: boolean                     // done today and logged by this user → they can uncheck it
   equipment?: CardEquipGroup        // tasks like Check ECMOs open a dropdown of their equipment
 }
-export interface CardEquip { id: string; location: string; item: string; tag: string | null; expires: string | null; daysLeft: number }
+export interface CardEquip { id: string; location: string; item: string; tag: string | null; expires: string | null; daysLeft: number; noDate?: boolean }
 export interface CardEquipItem {
   id: string
   item: string
@@ -644,6 +658,7 @@ export interface CardEquipItem {
   expiration: string | null         // YYYY-MM-DD, for the date picker
   expires: string | null            // '3/31/27', for display
   daysLeft: number | null
+  expiredNoDate: boolean            // cart with no date → treated as expired
 }
 export interface CardEquipGroup {
   category: string                  // 'ECMO'
@@ -655,7 +670,7 @@ export interface CardEquipGroup {
 }
 
 // How each equipment group is worded in the dropdown. Unknown groups get generic wording.
-const EQUIP_KINDS: Record<string, { noun: string; plural: string; showTag: boolean; location: string }> = {
+const EQUIP_KINDS: Record<string, { noun: string; plural: string; showTag: boolean; location: string }> = { // no-date rule: noDateMeansExpired()
   ecmo:  { noun: 'circuit', plural: 'circuits', showTag: false, location: 'ECMO' },
   cart:  { noun: 'cart',    plural: 'carts',    showTag: true,  location: 'Carts' },
   liver: { noun: 'item',    plural: 'items',    showTag: false, location: 'Liver set up' },
@@ -668,12 +683,13 @@ export function buildEquipGroup(category: string, equipment: Equipment[], today:
   const kind = equipKind(category)
   const items = equipment
     .filter(e => (e.category || '').toLowerCase() === category.toLowerCase())
-    .sort((a, b) => a.location.localeCompare(b.location, undefined, { numeric: true }) || a.item.localeCompare(b.item, undefined, { numeric: true }))
+    .sort(equipmentOrder)
     .map(e => ({
       id: e.id, item: e.item, location: e.location, notes: e.notes || null, tag: e.tag,
       expiration: isValidDate(e.expiration_date) ? e.expiration_date : null,
       expires: isValidDate(e.expiration_date) ? shortMdy(e.expiration_date) : null,
       daysLeft: isValidDate(e.expiration_date) ? diffDays(e.expiration_date, today) : null,
+      expiredNoDate: !isValidDate(e.expiration_date) && noDateMeansExpired(category),
     }))
   return { category, ...kind, showTag: kind.showTag || items.some(i => !!i.tag), items }
 }
@@ -732,7 +748,7 @@ export function buildCardData(list: TodayList, todayLogs: { task_id: string; log
     today,
     dateLabel: `${WD_LONG[weekday(today)]}, ${MONTHS[m - 1]} ${d}`,
     daily, dueToday, overdue,
-    expiring: list.expiring.map(x => ({ id: x.eq.id, location: x.eq.location, item: x.eq.item, tag: x.eq.tag, expires: x.eq.expiration_date ? shortMdy(x.eq.expiration_date) : null, daysLeft: x.daysLeft })),
+    expiring: list.expiring.map(x => ({ id: x.eq.id, location: x.eq.location, item: x.eq.item, tag: x.eq.tag, expires: x.eq.expiration_date ? shortMdy(x.eq.expiration_date) : null, daysLeft: x.daysLeft, noDate: !!x.noDate })),
     done: all.filter(t => t.status === 'done').length,
     total: all.length,
     setUp,
