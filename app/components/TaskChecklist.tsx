@@ -11,7 +11,7 @@ import { useCallback, useEffect, useState } from 'react'
 
 export interface CardEquipItem {
   id: string; item: string; location: string; notes: string | null; tag: string | null; expiration: string | null; expires: string | null
-  daysLeft: number | null; expiredNoDate?: boolean; noExpiry?: boolean
+  daysLeft: number | null; expiredNoDate?: boolean; noExpiry?: boolean; needsDate?: boolean
   checked?: { by: string; time: string; mine: boolean } | null // checked today
 }
 export interface CardEquipGroup {
@@ -30,7 +30,7 @@ export interface CardTask {
   mine: boolean
   equipment?: CardEquipGroup
 }
-export interface CardEquip { id: string; location: string; item: string; tag: string | null; expires: string | null; daysLeft: number; noDate?: boolean }
+export interface CardEquip { id: string; location: string; item: string; tag: string | null; expires: string | null; daysLeft: number; noDate?: boolean; needsDate?: boolean }
 export interface CardData {
   today: string
   dateLabel: string
@@ -145,9 +145,10 @@ function Pill({ text, tone, small }: { text: string; tone: 'red' | 'amber' | 'gr
 }
 
 /** One equipment item, three lines:  Name  Tag: 123456  /  Exp 1/4/27 · OR carts  [24 days]  /  note */
-function ItemLines({ item, tag, showTag, expires, daysLeft, where, notes, expiredNoDate, noExpiry, checkedBy }: {
+function ItemLines({ item, tag, showTag, expires, daysLeft, where, notes, expiredNoDate, needsDate, noExpiry, checkedBy }: {
   item: string; tag: string | null; showTag: boolean; expires: string | null; daysLeft: number | null; where?: string | null; notes?: string | null
-  expiredNoDate?: boolean // a cart with no expiration date counts as expired
+  expiredNoDate?: boolean // red flag for no date: a cart counts as expired; inventory "Needs date"
+  needsDate?: boolean     // inventory with no date yet → pill says "Needs date" instead of "Expired"
   noExpiry?: boolean      // switched to "doesn't expire"
   checkedBy?: string | null // "Anderson · 7:12 AM" when checked today
 }) {
@@ -168,7 +169,7 @@ function ItemLines({ item, tag, showTag, expires, daysLeft, where, notes, expire
           ? <span style={{ fontSize: '0.76rem', color: MUTED }}>No expiration</span>
           : <span style={{ fontSize: '0.76rem', color: expires ? '#cbd5e1' : expiredNoDate ? '#fca5a5' : '#fcd34d' }}>{expires ? `Exp ${expires}` : 'No expiration date'}</span>}
         {where && <span style={{ fontSize: '0.74rem', color: MUTED }}>· {where}</span>}
-        {tone && daysLeft != null && <Pill text={expiryLabel(daysLeft)} tone={tone} small />}
+        {tone && daysLeft != null && <Pill text={needsDate ? 'Needs date' : expiryLabel(daysLeft)} tone={tone} small />}
       </span>
       {checkedBy && <span style={{ display: 'block', fontSize: '0.72rem', color: '#86efac', marginTop: '0.15rem' }}>✓ {checkedBy}</span>}
       {notes && <span style={{ display: 'block', fontSize: '0.72rem', color: '#94a3b8', fontStyle: 'italic', marginTop: '0.15rem' }}>{notes}</span>}
@@ -487,7 +488,7 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
               }}>
                 <Checkbox done={!!it.checked} overdue={false} busy={busy === `item:${it.id}`} />
                 <ItemLines item={it.item} tag={it.tag} showTag={g.showTag} expires={it.expires} daysLeft={it.daysLeft} where={showWhere ? it.location : null} notes={it.notes}
-                  expiredNoDate={it.expiredNoDate} noExpiry={it.noExpiry} checkedBy={it.checked ? `${it.checked.by} · ${it.checked.time}` : null} />
+                  expiredNoDate={it.expiredNoDate} needsDate={it.needsDate} noExpiry={it.noExpiry} checkedBy={it.checked ? `${it.checked.by} · ${it.checked.time}` : null} />
               </button>
               <button onClick={() => startEdit(it)} aria-label={`Edit ${it.item}`} style={{
                 width: 44, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'flex-end',
@@ -503,7 +504,7 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
               background: 'transparent', border: 'none', borderBottom: LINE, textAlign: 'left', cursor: 'pointer', color: 'inherit', font: 'inherit',
             }}>
               <ItemLines item={it.item} tag={it.tag} showTag={g.showTag} expires={it.expires} daysLeft={it.daysLeft} where={showWhere ? it.location : null} notes={it.notes}
-                expiredNoDate={it.expiredNoDate} noExpiry={it.noExpiry} checkedBy={it.checked ? `${it.checked.by} · ${it.checked.time}` : null} />
+                expiredNoDate={it.expiredNoDate} needsDate={it.needsDate} noExpiry={it.noExpiry} checkedBy={it.checked ? `${it.checked.by} · ${it.checked.time}` : null} />
               <Pencil />
             </button>
           )}
@@ -636,7 +637,7 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
             <span style={{ width: 26, display: 'flex', justifyContent: 'center', flexShrink: 0 }}>
               <span style={{ width: 9, height: 9, borderRadius: '50%', background: dot }} />
             </span>
-            <ItemLines item={eq.item} tag={eq.tag} showTag={!!eq.tag} expires={eq.expires} daysLeft={eq.daysLeft} expiredNoDate={eq.noDate}
+            <ItemLines item={eq.item} tag={eq.tag} showTag={!!eq.tag} expires={eq.expires} daysLeft={eq.daysLeft} expiredNoDate={eq.noDate} needsDate={eq.needsDate}
               where={eq.item.toLowerCase().includes(eq.location.toLowerCase()) ? null : eq.location} />
           </div>
         )

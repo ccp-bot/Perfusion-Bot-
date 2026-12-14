@@ -65,12 +65,13 @@ export function equipStatus(e: Equipment, today: string): { status: string; days
     return { status: d < 0 ? 'Expired' : d <= 30 ? 'Expiring soon' : 'OK', daysLeft: d }
   }
   if (noDateMeansExpired(e.category)) return { status: 'Expired', daysLeft: null } // a cart with no date is expired
+  if (isInventory(e.category)) return { status: 'Needs date', daysLeft: null }      // inventory with no date: red flag
   // "No expiration. Check that it's made." = genuinely has no date; anything else without a date needs checking
   if (/^\s*no expiration(?!\s+yet)/i.test(e.notes || '')) return { status: 'No expiration', daysLeft: null }
   return { status: 'Needs check', daysLeft: null }
 }
 function statusFill(status: string): string | null {
-  return status === 'Expired' ? FILL_EXPIRED : status === 'Expiring soon' ? FILL_SOON : status === 'Needs check' ? FILL_CHECK : null
+  return status === 'Expired' || status === 'Needs date' ? FILL_EXPIRED : status === 'Expiring soon' ? FILL_SOON : status === 'Needs check' ? FILL_CHECK : null
 }
 
 // ── Load ───────────────────────────────────────────────────────
@@ -184,11 +185,11 @@ export async function buildChecklistWorkbook(input: ExportInput): Promise<Buffer
 
   // ── 2. Expiration dates ──
   const ex = wb.addWorksheet('Expiration dates', { views: [{ state: 'frozen', ySplit: 3 }] })
-  font(ex.addRow([`Soonest first. Items with no expiration date are at the bottom as Needs check. As of ${made}.`]))
+  font(ex.addRow([`Soonest first. Expired items and inventory that needs a date are at the top; other items with no date are at the bottom as Needs check. As of ${made}.`]))
   ex.addRow([])
   headerRow(ex, ['Area', 'Item', 'Tag', 'Expires', 'Days left', 'Status'])
   const rated = equipment.map(e => ({ e, ...equipStatus(e, today) })).filter(x => x.status !== 'No expiration')
-  const sortKey = (x: { status: string; daysLeft: number | null }) => x.daysLeft ?? (x.status === 'Expired' ? -99999 : 99999)
+  const sortKey = (x: { status: string; daysLeft: number | null }) => x.daysLeft ?? (x.status === 'Expired' ? -99999 : x.status === 'Needs date' ? -99998 : 99999)
   rated.sort((a, b) => sortKey(a) - sortKey(b) || area(a.e).localeCompare(area(b.e)) || a.e.item.localeCompare(b.e.item, undefined, { numeric: true }))
   for (const x of rated) {
     const row = ex.addRow([area(x.e), x.e.item, x.e.tag || '', isValidDate(x.e.expiration_date) ? xlDate(x.e.expiration_date) : '', x.daysLeft ?? '', x.status])

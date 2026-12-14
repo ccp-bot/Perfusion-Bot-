@@ -101,7 +101,9 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
   automatic log. Only the person who checked an item can uncheck it. "checked the carts" in chat checks every item;
   undo / uncheck of that log clears the item checks it made. Excel export gets an "Equipment checks" tab.
   Inventory: equipment_items with category 'Inventory' — things that expire but aren't checked daily. Own collapsible
-  "Inventory" section on the card (soonest expiration first, no checkboxes; Where = storage location), shows in
+  "Inventory" section on the card (no-date items first, then soonest; no checkboxes; Where = storage location). Inventory
+  with NO expiration date is a red flag (noDateFlag → 'needs-date'): red "Needs date" pill, top of Expiring, "Needs date"
+  (red) in Excel — unless switched to "Doesn't expire". Shows in
   Expiring in 30 days, chat can add/look up ("add 4 cardioplegia sets to inventory, exp 1/5/27"), and the Excel export
   lists it as its own area ("Inventory · Perfusion storage", last). No SQL needed — category is free text.
   Only owners/admins (group_members.role, or the platform owner) can ADD or REMOVE equipment — enforced on the server
