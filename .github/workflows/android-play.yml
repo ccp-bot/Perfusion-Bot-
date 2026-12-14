@@ -8,6 +8,8 @@
 #
 # Signing uses the upload key stored in this repo's Actions secrets:
 #   ANDROID_UPLOAD_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+# Without those secrets it builds an unsigned .aab (sign it with jarsigner and the upload key
+# before uploading) and a debug .apk for testing.
 # The app itself loads perfusion-bot.vercel.app, so normal COR updates go live through Vercel
 # with no new Play release. A new build is only needed when the Android shell changes
 # (icons, permissions, Capacitor plugins or versions).
@@ -56,16 +58,18 @@ jobs:
       - name: Copy Capacitor config and plugins into the Android project
         run: npx cap sync android
 
-      - name: Check the upload key is set up
+      - name: Use the upload key if it's in the repo secrets
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
         run: |
-          if [ -z "$KEYSTORE_B64" ]; then
-            echo "::error::The upload key isn't in this repo's secrets yet (ANDROID_UPLOAD_KEYSTORE_BASE64)."
-            exit 1
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload-key.jks"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/upload-key.jks" >> "$GITHUB_ENV"
+            echo "SIGNED=true" >> "$GITHUB_ENV"
+          else
+            echo "::notice::No upload key in the repo secrets: building an unsigned .aab to sign with the upload key elsewhere, plus a debug .apk for testing."
+            echo "SIGNED=false" >> "$GITHUB_ENV"
           fi
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload-key.jks"
-          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/upload-key.jks" >> "$GITHUB_ENV"
 
       - name: Build the Play bundle (.aab) and a test APK
         working-directory: android
@@ -75,16 +79,27 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon bundleRelease assembleRelease \
-            -PcorVersionCode="$VERSION_CODE" -PcorVersionName="$VERSION_NAME"
+          if [ "$SIGNED" = "true" ]; then
+            ./gradlew --no-daemon bundleRelease assembleRelease \
+              -PcorVersionCode="$VERSION_CODE" -PcorVersionName="$VERSION_NAME"
+          else
+            ./gradlew --no-daemon bundleRelease assembleDebug \
+              -PcorVersionCode="$VERSION_CODE" -PcorVersionName="$VERSION_NAME"
+          fi
 
       - name: Name the files
         run: |
           mkdir -p dist
-          cp android/app/build/outputs/bundle/release/app-release.aab "dist/COR-$VERSION_NAME-$VERSION_CODE.aab"
-          cp android/app/build/outputs/apk/release/app-release.apk "dist/COR-$VERSION_NAME-$VERSION_CODE.apk"
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "dist/COR-$VERSION_NAME-$VERSION_CODE.apk"
-          rm -f "$RUNNER_TEMP/upload-key.jks"
+          if [ "$SIGNED" = "true" ]; then
+            cp android/app/build/outputs/bundle/release/app-release.aab "dist/COR-$VERSION_NAME-$VERSION_CODE.aab"
+            cp android/app/build/outputs/apk/release/app-release.apk "dist/COR-$VERSION_NAME-$VERSION_CODE.apk"
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "dist/COR-$VERSION_NAME-$VERSION_CODE.apk"
+            rm -f "$RUNNER_TEMP/upload-key.jks"
+          else
+            cp android/app/build/outputs/bundle/release/app-release.aab "dist/COR-$VERSION_NAME-$VERSION_CODE-unsigned.aab"
+            cp android/app/build/outputs/apk/debug/app-debug.apk "dist/COR-$VERSION_NAME-$VERSION_CODE-debug.apk"
+          fi
+          ls -la dist
 
       - uses: actions/upload-artifact@v4
         with:
