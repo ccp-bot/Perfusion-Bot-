@@ -109,7 +109,7 @@ begin
 
   insert into public.daily_tasks (group_id, task_code, name, frequency, due_rule, weekdays, months, sort_order) values
     (g, 'D-01', '7 am update',     'daily',     'Every day',                              '{0,1,2,3,4,5,6}', '{1,4,7,10}', 1),
-    (g, 'D-02', 'Build backup',    'daily',     'Every day',                              '{0,1,2,3,4,5,6}', '{1,4,7,10}', 2),
+    (g, 'D-02', 'Backup Pump',     'daily',     'Every day',                              '{0,1,2,3,4,5,6}', '{1,4,7,10}', 2),
     (g, 'D-03', 'Check stock',     'daily',     'Every day',                              '{0,1,2,3,4,5,6}', '{1,4,7,10}', 3),
     (g, 'D-04', 'Check ECMOs',     'daily',     'Every day',                              '{0,1,2,3,4,5,6}', '{1,4,7,10}', 4),
     (g, 'D-05', 'Check carts',     'daily',     'Every day',                              '{0,1,2,3,4,5,6}', '{1,4,7,10}', 5),
