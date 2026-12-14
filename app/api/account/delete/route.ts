@@ -23,7 +23,21 @@ export async function POST(req: NextRequest) {
   }
 
   // Remove the user's personal data first.
+  // Original files behind the documents they uploaded (storage bucket 'originals').
+  // Look these up before the document rows are deleted; many rows (chunks) share one file.
+  try {
+    const { data: files } = await admin.from('documents').select('file_path').eq('user_id', userId).not('file_path', 'is', null)
+    const paths = Array.from(new Set((files || [])
+      .map((f: any) => String(f.file_path || '').split('/originals/')[1])
+      .filter(Boolean)
+      .map((p: string) => decodeURIComponent(p.split('?')[0]))))
+    for (let i = 0; i < paths.length; i += 500) {
+      await admin.storage.from('originals').remove(paths.slice(i, i + 500))
+    }
+  } catch { /* storage is optional; never block account deletion on it */ }
   await admin.from('documents').delete().eq('user_id', userId)
+  // Their case logs; each case's timeline (case_events) goes with it (ON DELETE CASCADE).
+  await admin.from('cases').delete().eq('user_id', userId)
   await admin.from('conversations').delete().eq('user_id', userId)
   await admin.from('group_members').delete().eq('user_id', userId)
   if (email) await admin.from('group_members').delete().eq('email', email)

@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
+import { isAndroidApp, printPageAndroid } from '../lib/nativeFile'
 
 function getMonday(d: Date): Date {
   const day = d.getDay()
@@ -811,7 +812,14 @@ export default function SchedulePage() {
                   }
                   setPrintEntries(allEntries)
                   setIsPrinting(true)
-                  setTimeout(() => { window.print(); setIsPrinting(false) }, 400)
+                  setTimeout(() => {
+                    // Android app: window.print() does nothing there, so use Android's print service
+                    if (isAndroidApp()) {
+                      printPageAndroid('COR Schedule').catch((e: any) => alert(e?.message || "Couldn't open the print screen.")).finally(() => setIsPrinting(false))
+                    } else {
+                      window.print(); setIsPrinting(false)
+                    }
+                  }, 400)
                 }}
                 style={{ width: '100%', padding: '0.6rem', borderRadius: '10px', border: 'none', background: '#e63946', color: 'white', fontSize: '0.85rem', fontWeight: '600', cursor: 'pointer' }}
               >Print Schedule</button>

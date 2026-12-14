@@ -15,7 +15,16 @@ const config: CapacitorConfig = {
     backgroundColor: '#080b12',
     limitsNavigationsToAppBoundDomains: false,
   },
+  android: {
+    backgroundColor: '#080b12',
+    allowMixedContent: false,
+  },
   plugins: {
+    SystemBars: {
+      // Light status/navigation bar icons on COR's dark background
+      style: 'DARK',
+      insetsHandling: 'css',
+    },
     SplashScreen: {
       launchShowDuration: 2000,
       launchAutoHide: true,

@@ -4,6 +4,7 @@ import { useState, useRef, useEffect } from 'react'
 import { supabase } from './lib/supabase'
 import CorThinking from './CorThinking'
 import TaskChecklist from './components/TaskChecklist'
+import { isAndroidApp, shareFileAndroid, shareUrlAndroid, printHtmlAndroid } from './lib/nativeFile'
 
 const CATEGORIES = ['Protocol', 'Case Notes', 'Equipment', 'Policy', 'Logbook', 'Checklists', 'Charting']
 const SUPER_OWNER_EMAIL = 'cliftonmarschel@gmail.com'
@@ -1109,7 +1110,12 @@ export default function Home() {
       sheet['!cols'] = [{ wch: 12 }, { wch: 20 }, { wch: 10 }, { wch: 10 }, { wch: 30 }]
       const wb = XLSX.utils.book_new()
       XLSX.utils.book_append_sheet(wb, sheet, 'In-Out Times')
-      XLSX.writeFile(wb, 'WhatsApp_In_Out_Times.xlsx')
+      if (isAndroidApp()) {
+        const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' })
+        await shareFileAndroid(new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'WhatsApp_In_Out_Times.xlsx')
+      } else {
+        XLSX.writeFile(wb, 'WhatsApp_In_Out_Times.xlsx')
+      }
       setMessages(prev => [...prev, { role: 'assistant', content: `✅ Done — I found **${rows.length}** entr${rows.length === 1 ? 'y' : 'ies'} and downloaded **WhatsApp_In_Out_Times.xlsx**. Check your downloads.` }])
     } catch { setMessages(prev => [...prev, { role: 'assistant', content: 'Sorry — I couldn’t build the spreadsheet. Try again in a moment.' }]) }
     setLoading(false)
@@ -1338,7 +1344,11 @@ export default function Home() {
   function exportPersonalExcel() {
     const fields = activePanel === 'Logbook' ? ['Surgery Date', ...logbookFields.filter(f => f.toLowerCase() !== 'surgery date')] : activePanel === 'Case Notes' ? caseNotesFields : []
     const params = new URLSearchParams({ userId: user?.id || '', category: activePanel || '', groupId: userGroupId || '', fields: fields.join('||') })
-    window.open(`/api/export?${params.toString()}`, '_blank')
+    if (isAndroidApp()) {
+      shareUrlAndroid(`/api/export?${params.toString()}`, `${(activePanel || 'COR').replace(/\s+/g, '_')}_Export.xlsx`).catch((e: any) => alert(e?.message || "Couldn't export. Try again."))
+    } else {
+      window.open(`/api/export?${params.toString()}`, '_blank')
+    }
     setExportModal(null)
   }
   // Read a "Field: value" out of a logbook entry's stored text.
@@ -1362,6 +1372,11 @@ export default function Home() {
     })
     const csv = [cols.join(','), ...rows.map(r => r.map(esc).join(','))].join('\n')
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+    if (isAndroidApp()) {
+      shareFileAndroid(blob, 'ABCP_Case_Import.csv').catch((e: any) => alert(e?.message || "Couldn't export. Try again."))
+      setExportModal(null)
+      return
+    }
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url; a.download = 'ABCP_Case_Import.csv'; a.click()
@@ -1450,8 +1465,10 @@ export default function Home() {
 
   // Open a clean, printable page for a single case (Case Note or Logbook entry).
   function printEntry(entry: any) {
-    const w = window.open('', '_blank', 'width=800,height=900')
-    if (!w) { alert('Please allow pop-ups to print this case.'); return }
+    // Android app: no pop-up windows there, so the page goes to Android's print service instead
+    const android = isAndroidApp()
+    const w = android ? null : window.open('', '_blank', 'width=800,height=900')
+    if (!android && !w) { alert('Please allow pop-ups to print this case.'); return }
     const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     const dateStr = new Date(entry.created_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
     const body = (entry.content || '').split('\n').map((line: string) => {
@@ -1466,13 +1483,18 @@ export default function Home() {
       }
       return `<div style="margin:4px 0">${esc(t.replace(/\*\*/g, ''))}</div>`
     }).join('')
-    w.document.write(`<!DOCTYPE html><html><head><title>Case — ${esc(dateStr)}</title>
+    const html = `<!DOCTYPE html><html><head><title>Case — ${esc(dateStr)}</title>
       <style>body{font-family:-apple-system,Arial,sans-serif;color:#111;max-width:700px;margin:32px auto;padding:0 24px;line-height:1.5}h1{font-size:20px;margin:0 0 4px}.meta{color:#666;font-size:13px;margin-bottom:20px}@media print{body{margin:0}}</style>
       </head><body>
       <h1>COR Case Record</h1>
       <div class="meta">${esc(dateStr)}${entry.uploaded_by ? ' &middot; ' + esc(entry.uploaded_by) : ''}</div>
       ${body}
-      </body></html>`)
+      </body></html>`
+    if (android || !w) {
+      printHtmlAndroid(html, `COR Case ${dateStr}`).catch((e: any) => alert(e?.message || "Couldn't open the print screen."))
+      return
+    }
+    w.document.write(html)
     w.document.close()
     w.focus()
     setTimeout(() => { try { w.print() } catch { /* user can print manually */ } }, 350)
@@ -2050,6 +2072,11 @@ export default function Home() {
       setInput('')
       setMessages(prev => [...prev, { role: 'user', content: input.trim() }])
       const params = new URLSearchParams({ userId: user?.id, category, groupId: userGroupId || '' })
+      if (isAndroidApp()) {
+        shareUrlAndroid(`/api/export?${params.toString()}`, `${category.replace(/\s+/g, '_')}_Export.xlsx`).catch((e: any) => alert(e?.message || "Couldn't export. Try again."))
+        setMessages(prev => [...prev, { role: 'assistant', content: `Here's your ${category} as Excel. Pick where to save or send it.` }])
+        return
+      }
       window.open(`/api/export?${params.toString()}`, '_blank')
       setMessages(prev => [...prev, { role: 'assistant', content: `Downloading ${category} as Excel. Check your downloads folder.` }])
       return
@@ -3480,7 +3507,7 @@ export default function Home() {
                           </div>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', alignItems: 'flex-end', flexShrink: 0 }}>
                             <button
-                              onClick={() => window.open(`/api/checklists/download?id=${file.id}`, '_blank')}
+                              onClick={() => { if (isAndroidApp()) shareUrlAndroid(`/api/checklists/download?id=${file.id}`, file.file_name || 'checklist').catch((e: any) => alert(e?.message || "Couldn't open the file.")); else window.open(`/api/checklists/download?id=${file.id}`, '_blank') }}
                               style={{ padding: '0.3rem 0.7rem', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)', color: '#94a3b8', fontSize: '0.7rem', cursor: 'pointer' }}
                             >Open</button>
                             {isAdmin && (

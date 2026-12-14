@@ -10,14 +10,19 @@
     "cap:sync": "cap sync ios",
     "cap:copy": "cap copy ios",
     "cap:update": "cap update ios",
-    "cap:open": "cap open ios"
+    "cap:open": "cap open ios",
+    "cap:sync:android": "cap sync android",
+    "cap:open:android": "cap open android"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.80.0",
+    "@capacitor/android": "^8.3.4",
     "@capacitor/app": "^8.1.0",
     "@capacitor/core": "^8.3.4",
+    "@capacitor/filesystem": "^8.1.6",
     "@capacitor/ios": "^8.3.4",
     "@capacitor/keyboard": "^8.0.3",
+    "@capacitor/share": "^8.0.3",
     "@capacitor/splash-screen": "^8.0.1",
     "@capacitor/status-bar": "^8.0.2",
     "@supabase/auth-helpers-nextjs": "^0.15.0",

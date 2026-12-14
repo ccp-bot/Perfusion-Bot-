@@ -8,6 +8,7 @@
 //   Every edit saves straight to COR's master equipment list (equipment_items).
 
 import { useCallback, useEffect, useState } from 'react'
+import { isAndroidApp, shareFileAndroid } from '../lib/nativeFile'
 
 export interface CardEquipItem {
   id: string; item: string; location: string; notes: string | null; tag: string | null; expiration: string | null; expires: string | null
@@ -351,7 +352,10 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
       const name = (utf ? decodeURIComponent(utf[1]) : plain ? plain[1] : '') || `Daily Checklist ${monthLabel(month)}.xlsx`
       const file = new File([blob], name, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
       const nav: any = navigator
-      if (isPhone && nav.canShare && nav.canShare({ files: [file] })) {
+      if (isAndroidApp()) {
+        // Android app: no downloads in the app, so open the share sheet (Drive, Files, Gmail…)
+        if (await shareFileAndroid(file, name)) setNote({ text: `Saved ${name}`, ok: true })
+      } else if (isPhone && nav.canShare && nav.canShare({ files: [file] })) {
         setPrepared({ month, file })
       } else {
         const a = document.createElement('a')

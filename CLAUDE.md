@@ -125,6 +125,15 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
 - SUPABASE_SERVICE_ROLE_KEY (server only — required for the Daily Task Assistant, usage limits, checklist uploads)
 - DEPT_TIMEZONE (optional, default America/Los_Angeles — what "today" means for daily tasks)
 
+## Mobile Apps (Capacitor 8)
+- iOS (`ios/`) and Android (`android/`) are Capacitor shells that load https://perfusion-bot.vercel.app (`capacitor.config.ts` → `server.url`), so web pushes reach both apps without a store release
+- App ID for both: `com.corperfusion.app`. Android targets API 36 (Google Play's requirement for new apps/updates since Aug 31, 2026)
+- Android's WebView ignores blob downloads, `window.open`, the Web Share API and `window.print()`. Inside the Android app, use `app/lib/nativeFile.ts`: `isAndroidApp()`, `shareFileAndroid()` / `shareUrlAndroid()` (share sheet) and `printHtmlAndroid()` / `printPageAndroid()` (native plugin `android/.../CorPrintPlugin.java`). Any new download or print feature needs the same Android branch
+- Android Play builds run on GitHub Actions (`.github/workflows/android-play.yml`, manual "Run workflow"); they are signed with the upload key in repo secrets (ANDROID_UPLOAD_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD). Output: .aab for Play Console + .apk for direct testing
+- Rebuild the Android app only when the shell changes (icons, permissions, plugins, Capacitor version). Icons and splash come from `public/icon.app.png` and `public/icon.app splash screen .png`
+- Play listing assets and text: `store/google-play/`. Account deletion page for Play: /delete-account
+- Google Play requires an Organization developer account for health/medical apps (needs a D-U-N-S number)
+
 ## Key Development Rules
 - Always provide COMPLETE file replacements, never partial edits
 - Import paths for lib/supabase.ts vary by file location — double check

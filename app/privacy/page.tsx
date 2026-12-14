@@ -18,13 +18,13 @@ export default function PrivacyPage() {
     >
       <article style={{ maxWidth: 720, margin: "0 auto", lineHeight: 1.6 }}>
         <h1 style={{ color: "#e63946", marginBottom: 8 }}>Privacy Policy</h1>
-        <p style={{ color: "#9ca3af", marginTop: 0 }}>Effective date: May 14, 2026</p>
+        <p style={{ color: "#9ca3af", marginTop: 0 }}>Effective date: May 14, 2026 &middot; Last updated: December 14, 2026</p>
 
         <h2>1. Who we are</h2>
         <p>
           COR Perfusion AI (&ldquo;COR,&rdquo; &ldquo;we,&rdquo; &ldquo;our&rdquo;) is an AI assistant
           designed for cardiovascular perfusionists. COR is operated by Clifton Marschel and is
-          available at perfusion-bot.vercel.app and as an iOS application.
+          available at perfusion-bot.vercel.app and as iOS and Android apps.
         </p>
 
         <h2>2. Information we collect</h2>
@@ -46,9 +46,9 @@ export default function PrivacyPage() {
             time-off requests you enter.
           </li>
           <li>
-            <strong>Voice input:</strong> when you use voice input, your speech is processed by your
-            device&apos;s operating system and transmitted as text. COR does not store audio
-            recordings.
+            <strong>Voice input:</strong> when you tap the microphone, COR records your question and
+            sends the recording to OpenAI&apos;s speech-to-text service to turn it into text. COR does
+            not store audio recordings.
           </li>
           <li>
             <strong>Uploaded files:</strong> any images, documents, or other files you attach are
@@ -75,9 +75,10 @@ export default function PrivacyPage() {
             Claude API to generate responses. Anthropic does not train on API data.
           </li>
           <li>
-            <strong>OpenAI</strong> &mdash; embedding model. Your messages are converted into numeric
-            embeddings via OpenAI&apos;s embedding API to retrieve relevant knowledge from your
-            account. OpenAI does not train on API data.
+            <strong>OpenAI</strong> &mdash; embeddings and speech-to-text. Your messages are converted
+            into numeric embeddings via OpenAI&apos;s embedding API to retrieve relevant knowledge from
+            your account, and voice recordings are transcribed by OpenAI&apos;s speech-to-text API.
+            OpenAI does not train on API data.
           </li>
           <li>
             <strong>Vercel</strong> &mdash; hosting. The COR web application is hosted on Vercel.
@@ -104,7 +105,12 @@ export default function PrivacyPage() {
         <p>You can at any time:</p>
         <ul>
           <li>Delete individual conversations or logbook entries from within the app.</li>
-          <li>Request deletion of your entire account by emailing the address below.</li>
+          <li>
+            Delete your entire account from within the app (menu &rarr; <strong>Delete account</strong>),
+            or by emailing the address below. See{" "}
+            <a href="/delete-account" style={{ color: "#e63946" }}>Delete your account</a> for what is
+            deleted.
+          </li>
           <li>Request a copy of the data we hold about you.</li>
         </ul>
 

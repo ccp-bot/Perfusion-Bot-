@@ -1,0 +1,93 @@
+# Builds COR's Android app for Google Play.
+#
+# Run it from GitHub: Actions → "Android app for Google Play" → Run workflow.
+# When it finishes, open the run and download the "cor-android-…" file under Artifacts.
+# Inside it:
+#   COR-<version>.aab  → upload this to Google Play Console (Test and release → a track → Create new release)
+#   COR-<version>.apk  → installs directly on an Android phone, for testing before Play is set up
+#
+# Signing uses the upload key stored in this repo's Actions secrets:
+#   ANDROID_UPLOAD_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+# The app itself loads perfusion-bot.vercel.app, so normal COR updates go live through Vercel
+# with no new Play release. A new build is only needed when the Android shell changes
+# (icons, permissions, Capacitor plugins or versions).
+
+name: Android app for Google Play
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Version people see in the Play Store (for example 1.0.0)"
+        required: true
+        default: "1.0.0"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VERSION_NAME: ${{ inputs.version_name }}
+      # Play needs a higher number on every upload; the run number always goes up.
+      VERSION_CODE: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Android SDK for API 36
+        run: (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+
+      - name: Install packages
+        run: npm ci
+
+      - name: Copy Capacitor config and plugins into the Android project
+        run: npx cap sync android
+
+      - name: Check the upload key is set up
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::The upload key isn't in this repo's secrets yet (ANDROID_UPLOAD_KEYSTORE_BASE64)."
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload-key.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/upload-key.jks" >> "$GITHUB_ENV"
+
+      - name: Build the Play bundle (.aab) and a test APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon bundleRelease assembleRelease \
+            -PcorVersionCode="$VERSION_CODE" -PcorVersionName="$VERSION_NAME"
+
+      - name: Name the files
+        run: |
+          mkdir -p dist
+          cp android/app/build/outputs/bundle/release/app-release.aab "dist/COR-$VERSION_NAME-$VERSION_CODE.aab"
+          cp android/app/build/outputs/apk/release/app-release.apk "dist/COR-$VERSION_NAME-$VERSION_CODE.apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "dist/COR-$VERSION_NAME-$VERSION_CODE.apk"
+          rm -f "$RUNNER_TEMP/upload-key.jks"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cor-android-${{ inputs.version_name }}-${{ github.run_number }}
+          path: dist/
+          retention-days: 30
