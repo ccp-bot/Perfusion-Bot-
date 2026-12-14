@@ -148,7 +148,7 @@ function Pill({ text, tone, small }: { text: string; tone: 'red' | 'amber' | 'gr
 function ItemLines({ item, tag, showTag, expires, daysLeft, where, notes, expiredNoDate, needsDate, noExpiry, checkedBy }: {
   item: string; tag: string | null; showTag: boolean; expires: string | null; daysLeft: number | null; where?: string | null; notes?: string | null
   expiredNoDate?: boolean // red flag for no date: a cart counts as expired; inventory "Needs date"
-  needsDate?: boolean     // inventory with no date yet → pill says "Needs date" instead of "Expired"
+  needsDate?: boolean     // inventory with no date yet → red "No expiration date", no pill
   noExpiry?: boolean      // switched to "doesn't expire"
   checkedBy?: string | null // "Anderson · 7:12 AM" when checked today
 }) {
@@ -169,7 +169,7 @@ function ItemLines({ item, tag, showTag, expires, daysLeft, where, notes, expire
           ? <span style={{ fontSize: '0.76rem', color: MUTED }}>No expiration</span>
           : <span style={{ fontSize: '0.76rem', color: expires ? '#cbd5e1' : expiredNoDate ? '#fca5a5' : '#fcd34d' }}>{expires ? `Exp ${expires}` : 'No expiration date'}</span>}
         {where && <span style={{ fontSize: '0.74rem', color: MUTED }}>· {where}</span>}
-        {tone && daysLeft != null && <Pill text={needsDate ? 'Needs date' : expiryLabel(daysLeft)} tone={tone} small />}
+        {tone && daysLeft != null && !needsDate && <Pill text={expiryLabel(daysLeft)} tone={tone} small />}
       </span>
       {checkedBy && <span style={{ display: 'block', fontSize: '0.72rem', color: '#86efac', marginTop: '0.15rem' }}>✓ {checkedBy}</span>}
       {notes && <span style={{ display: 'block', fontSize: '0.72rem', color: '#94a3b8', fontStyle: 'italic', marginTop: '0.15rem' }}>{notes}</span>}

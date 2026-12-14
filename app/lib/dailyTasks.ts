@@ -306,7 +306,7 @@ export function equipmentLine(eq: Equipment): string {
 }
 
 export function expiryPhrase(daysLeft: number, noDate = false, needsDate = false): string {
-  if (noDate && needsDate) return '**NEEDS AN EXPIRATION DATE**'
+  if (noDate && needsDate) return '**No expiration date**'
   if (noDate) return '**EXPIRED — no expiration date**'
   if (daysLeft < 0) return `**EXPIRED ${plural(-daysLeft, 'day')} ago**`
   if (daysLeft === 0) return '**Expires today**'
@@ -660,7 +660,7 @@ export function formatEquipment(equipment: Equipment[], search?: string | null, 
   const out = [`**Equipment${words.length ? ` matching "${search}"` : ''}** · ${plural(rows.length, 'item')}`]
   for (const e of rows.slice(0, 80)) {
     const d = expDate(e) ? diffDays(expDate(e)!, today) : null
-    const flag = e.does_not_expire ? ' — doesn\'t expire' : d == null ? (noDateFlag(e.category) === 'expired' ? ' — **EXPIRED (no expiration date)**' : noDateFlag(e.category) === 'needs-date' ? ' — **needs an expiration date**' : '') : d < 0 ? ' — **EXPIRED**' : d <= EXPIRY_WINDOW_DAYS ? ` — ${d === 0 ? '**expires today**' : `expires in ${plural(d, 'day')}`}` : ''
+    const flag = e.does_not_expire ? ' — doesn\'t expire' : d == null ? (noDateFlag(e.category) === 'expired' ? ' — **EXPIRED (no expiration date)**' : noDateFlag(e.category) === 'needs-date' ? ' — **no expiration date**' : '') : d < 0 ? ' — **EXPIRED**' : d <= EXPIRY_WINDOW_DAYS ? ` — ${d === 0 ? '**expires today**' : `expires in ${plural(d, 'day')}`}` : ''
     out.push(`- ${equipmentLine(e)}${flag}`)
   }
   if (rows.length > 80) out.push(`- …and ${rows.length - 80} more — narrow it down (e.g. "show ECMO equipment")`)
