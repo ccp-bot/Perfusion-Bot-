@@ -56,6 +56,7 @@ function shortName(name: string): string { return (name || '').trim().split(/\s+
 function mdShort(s: string): string { const [, m, d] = s.split('-').map(Number); return `${m}/${d}` }
 
 export function equipStatus(e: Equipment, today: string): { status: string; daysLeft: number | null } {
+  if (e.does_not_expire) return { status: 'No expiration', daysLeft: null }
   if (isValidDate(e.expiration_date)) {
     const d = diffDays(e.expiration_date, today)
     return { status: d < 0 ? 'Expired' : d <= 30 ? 'Expiring soon' : 'OK', daysLeft: d }

@@ -59,8 +59,14 @@ export interface Equipment {
   updated_by: string | null
   updated_at: string | null
   category?: string | null // which task's dropdown it lives in (ECMO, Cart, Liver), or none
-  sort_order?: number | null // order within its location (e.g. TAVR bag right after Cart #2 (TAVR)); none → by name
+  sort_order?: number | null // manual order in its dropdown (e.g. Cart #3, Cart #2 (TAVR), TAVR bag…); none → after, by name
+  does_not_expire?: boolean  // switched on for items with no expiration (ECMO 1/4" dry, Cell saver)
 }
+
+/** True when an item has no usable date and isn't marked "doesn't expire" — i.e. its date is missing. */
+function missingDate(e: Equipment): boolean { return !e.does_not_expire && !isValidDate(e.expiration_date) }
+/** Usable expiration date, or null (none, invalid, or the item doesn't expire). */
+function expDate(e: Equipment): string | null { return !e.does_not_expire && isValidDate(e.expiration_date) ? e.expiration_date : null }
 
 /** Equipment order: by location, then sort_order (items without one go after), then name (Cart 2 before Cart 10). */
 export function equipmentOrder(a: Equipment, b: Equipment): number {
@@ -260,8 +266,8 @@ export function buildTodayList(tasks: Task[], lastDone: Record<string, LastDone>
     .sort((a, b) => (b.status as any).days - (a.status as any).days)
   // 4. Equipment expiring within 30 days (already-expired included) — soonest first
   const expiring: ExpiringEntry[] = equipment
-    .filter(eq => isValidDate(eq.expiration_date) ? diffDays(eq.expiration_date!, today) <= EXPIRY_WINDOW_DAYS : noDateMeansExpired(eq.category))
-    .map(eq => isValidDate(eq.expiration_date) ? { eq, daysLeft: diffDays(eq.expiration_date!, today) } : { eq, daysLeft: -99999, noDate: true })
+    .filter(eq => expDate(eq) ? diffDays(expDate(eq)!, today) <= EXPIRY_WINDOW_DAYS : missingDate(eq) && noDateMeansExpired(eq.category))
+    .map(eq => expDate(eq) ? { eq, daysLeft: diffDays(expDate(eq)!, today) } : { eq, daysLeft: -99999, noDate: true })
     .sort((a, b) => a.daysLeft - b.daysLeft || a.eq.location.localeCompare(b.eq.location) || a.eq.item.localeCompare(b.eq.item))
 
   return { today, daily, dueToday, overdue, expiring }
@@ -537,6 +543,7 @@ export async function undoLastCompletion(groupId: string, loggedByEmail: string 
 export interface EquipmentChange {
   id?: string | null          // existing row to update; omit to add a new item
   category?: string | null    // ECMO / Cart / Liver — which task dropdown it belongs to
+  does_not_expire?: boolean | null // true/false switches "doesn't expire"; null = leave as is
   location?: string | null
   item?: string | null
   tag?: string | null
@@ -576,6 +583,11 @@ export async function updateEquipment(groupId: string, changes: EquipmentChange[
       }
       if (c.notes != null && (c.notes || null) !== (existing.notes || null)) { patch.notes = c.notes || null; diffs.push(c.notes ? 'note updated' : 'note cleared') }
       if (c.category && c.category !== existing.category) { patch.category = c.category; diffs.push(`now under ${c.category}`) }
+      if (c.does_not_expire != null && !!c.does_not_expire !== !!existing.does_not_expire) {
+        patch.does_not_expire = !!c.does_not_expire
+        if (c.does_not_expire) patch.expiration_date = null
+        diffs.push(c.does_not_expire ? 'marked as doesn\'t expire' : 'expires again')
+      }
       if (!diffs.length) { updatedLines.push(`${existing.location} · ${existing.item} — no change (already tag ${existing.tag || '—'}, exp ${existing.expiration_date ? mdy(existing.expiration_date) : '—'})`); continue }
       const { error } = await tasksDb.from('equipment_items').update(patch).eq('id', existing.id).eq('group_id', groupId)
       setupCheck(error)
@@ -588,7 +600,12 @@ export async function updateEquipment(groupId: string, changes: EquipmentChange[
         tag: c.tag || null, expiration_date: c.expiration_date || null, notes: c.notes || null,
         updated_by: updatedBy, updated_at: nowIso,
       }
-      if (c.category) row.category = c.category
+      if (c.category) {
+        row.category = c.category
+        const orders = Object.values(byKey).filter(e => (e.category || '').toLowerCase() === c.category!.toLowerCase()).map(e => e.sort_order ?? 0)
+        if (orders.some(o => o > 0)) row.sort_order = Math.max(...orders) + 10   // new item goes to the end of the list
+      }
+      if (c.does_not_expire) { row.does_not_expire = true; row.expiration_date = null }
       const { data, error } = await tasksDb.from('equipment_items').insert(row).select('*').single()
       setupCheck(error)
       if (data) byKey[`${norm(row.location)}|${norm(row.item)}`] = data as Equipment
@@ -623,8 +640,8 @@ export function formatEquipment(equipment: Equipment[], search?: string | null, 
   if (!rows.length) return `Nothing on the equipment list matches "${search}".`
   const out = [`**Equipment${words.length ? ` matching "${search}"` : ''}** · ${plural(rows.length, 'item')}`]
   for (const e of rows.slice(0, 80)) {
-    const d = e.expiration_date ? diffDays(e.expiration_date, today) : null
-    const flag = d == null ? (noDateMeansExpired(e.category) ? ' — **EXPIRED (no expiration date)**' : '') : d < 0 ? ' — **EXPIRED**' : d <= EXPIRY_WINDOW_DAYS ? ` — ${d === 0 ? '**expires today**' : `expires in ${plural(d, 'day')}`}` : ''
+    const d = expDate(e) ? diffDays(expDate(e)!, today) : null
+    const flag = e.does_not_expire ? ' — doesn\'t expire' : d == null ? (noDateMeansExpired(e.category) ? ' — **EXPIRED (no expiration date)**' : '') : d < 0 ? ' — **EXPIRED**' : d <= EXPIRY_WINDOW_DAYS ? ` — ${d === 0 ? '**expires today**' : `expires in ${plural(d, 'day')}`}` : ''
     out.push(`- ${equipmentLine(e)}${flag}`)
   }
   if (rows.length > 80) out.push(`- …and ${rows.length - 80} more — narrow it down (e.g. "show ECMO equipment")`)
@@ -661,6 +678,7 @@ export interface CardEquipItem {
   expires: string | null            // '3/31/27', for display
   daysLeft: number | null
   expiredNoDate: boolean            // cart with no date → treated as expired
+  noExpiry: boolean                 // switched to "doesn't expire"
 }
 export interface CardEquipGroup {
   category: string                  // 'ECMO'
@@ -668,30 +686,39 @@ export interface CardEquipGroup {
   plural: string                    // 'circuits'
   showTag: boolean                  // carts have tags; circuits don't
   location: string                  // location saved on new items ('ECMO', 'Carts', 'Liver set up')
+  byLocation: boolean               // show CTICU / PICU headings in the dropdown
   items: CardEquipItem[]
 }
 
 // How each equipment group is worded in the dropdown. Unknown groups get generic wording.
-const EQUIP_KINDS: Record<string, { noun: string; plural: string; showTag: boolean; location: string }> = { // no-date rule: noDateMeansExpired()
-  ecmo:  { noun: 'circuit', plural: 'circuits', showTag: false, location: 'ECMO' },
-  cart:  { noun: 'cart',    plural: 'carts',    showTag: true,  location: 'Carts' },
-  liver: { noun: 'item',    plural: 'items',    showTag: false, location: 'Liver set up' },
+// byLocation: the dropdown shows CTICU / PICU headings; otherwise one list in sort_order
+const EQUIP_KINDS: Record<string, { noun: string; plural: string; showTag: boolean; location: string; byLocation: boolean }> = { // no-date rule: noDateMeansExpired()
+  ecmo:  { noun: 'circuit', plural: 'circuits', showTag: false, location: 'ECMO',         byLocation: true },
+  cart:  { noun: 'cart',    plural: 'carts',    showTag: true,  location: 'Carts',        byLocation: false },
+  liver: { noun: 'item',    plural: 'items',    showTag: false, location: 'Liver set up', byLocation: false },
 }
 export function equipKind(category: string) {
-  return EQUIP_KINDS[category.toLowerCase()] || { noun: 'item', plural: 'items', showTag: true, location: category }
+  return EQUIP_KINDS[category.toLowerCase()] || { noun: 'item', plural: 'items', showTag: true, location: category, byLocation: false }
 }
 
 export function buildEquipGroup(category: string, equipment: Equipment[], today: string): CardEquipGroup {
   const kind = equipKind(category)
-  const items = equipment
-    .filter(e => (e.category || '').toLowerCase() === category.toLowerCase())
-    .sort(equipmentOrder)
-    .map(e => ({
+  const inGroup = equipment.filter(e => (e.category || '').toLowerCase() === category.toLowerCase())
+  const ord = (e: Equipment) => e.sort_order ?? 1e9
+  // With headings, a location's place is set by its first item, so a new item never starts a second "CTICU" heading
+  const locRank: Record<string, number> = {}
+  for (const e of inGroup) locRank[e.location] = Math.min(locRank[e.location] ?? 1e9, ord(e))
+  const byName = (a: Equipment, b: Equipment) => a.item.localeCompare(b.item, undefined, { numeric: true })
+  const sorted = [...inGroup].sort((a, b) => kind.byLocation
+    ? (locRank[a.location] - locRank[b.location]) || a.location.localeCompare(b.location) || ord(a) - ord(b) || byName(a, b)
+    : ord(a) - ord(b) || a.location.localeCompare(b.location) || byName(a, b))
+  const items = sorted.map(e => ({
       id: e.id, item: e.item, location: e.location, notes: e.notes || null, tag: e.tag,
-      expiration: isValidDate(e.expiration_date) ? e.expiration_date : null,
-      expires: isValidDate(e.expiration_date) ? shortMdy(e.expiration_date) : null,
-      daysLeft: isValidDate(e.expiration_date) ? diffDays(e.expiration_date, today) : null,
-      expiredNoDate: !isValidDate(e.expiration_date) && noDateMeansExpired(category),
+      expiration: expDate(e),
+      expires: expDate(e) ? shortMdy(expDate(e)!) : null,
+      daysLeft: expDate(e) ? diffDays(expDate(e)!, today) : null,
+      expiredNoDate: missingDate(e) && noDateMeansExpired(category),
+      noExpiry: !!e.does_not_expire,
     }))
   return { category, ...kind, showTag: kind.showTag || items.some(i => !!i.tag), items }
 }

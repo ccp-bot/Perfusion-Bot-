@@ -122,6 +122,7 @@ function buildTools(taskCodes: string[], categories: string[]): Anthropic.Messag
                 tag: { type: 'string', description: 'New tag/ID number, only if given.' },
                 expiration_date: { type: 'string', description: 'New expiration as YYYY-MM-DD, only if given. Month+year only → last day of that month. Two-digit years are 20xx.' },
                 notes: { type: 'string' },
+                does_not_expire: { type: 'boolean', description: 'true only if the user says the item has no expiration / doesn\'t expire; false if they say it expires again.' },
               },
             },
           },
@@ -295,6 +296,7 @@ export async function handleTaskMessage(input: TaskMessageInput): Promise<TaskRe
               tag: c.tag != null ? String(c.tag).trim() : null,
               expiration_date: c.expiration_date ? String(c.expiration_date) : null, // bad dates are reported back by updateEquipment
               notes: c.notes ? String(c.notes) : null,
+              does_not_expire: typeof c.does_not_expire === 'boolean' ? c.does_not_expire : null,
             }
           })
           parts.push(changes.length ? await updateEquipment(groupId, changes, userName, await canManageEquipment(groupId, { userId, email: userEmail })) : 'I didn\'t catch which item or what changed. Try: "ECMO 2 oxygenator swapped, tag 5520, exp 6/30/27".')

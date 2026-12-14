@@ -85,10 +85,12 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
   Task codes (D-01…) are internal only — staff see names. Tasks with an equipment_category (Check ECMOs → ECMO,
   Check carts → Cart, Check liver set up → Liver) open a dropdown when the name is tapped: each item with its
   expiration (and tag for carts), location (CTICU/PICU/OR carts) and note; tap an item to edit date/tag/note,
-  or add/remove — saves to equipment_items (the master list). Item layout: line 1 name + "Tag: 123" (green; amber for
-  Open/None), line 2 Exp · location · days badge, line 3 note. A CART with no expiration date counts as EXPIRED
-  (noDateMeansExpired) in the dropdown, expiring list, chat and Excel. equipment_items.sort_order orders items within a
-  location (e.g. TAVR bag right after Cart #2 (TAVR)); empty = by name. Equipment tasks show no item-count line.
+  or add/remove — saves to equipment_items (the master list). Item layout: line 1 name + "Tag: 123" (green whenever
+  there is a tag; grey "No tag"), line 2 Exp · location · days badge, line 3 note. A CART with no expiration date counts
+  as EXPIRED (noDateMeansExpired) in the dropdown, expiring list, chat and Excel — unless it's switched to "Doesn't
+  expire" (equipment_items.does_not_expire; e.g. ECMO 1/4" dry, Cell saver): shows grey "No expiration", never expires.
+  equipment_items.sort_order = manual order within the dropdown. ECMO (byLocation) shows CTICU / PICU headings, ordered
+  by each location's first item; Carts and Liver are one flat list in sort_order. New items go to the end. Equipment tasks show no item-count line.
   Only owners/admins (group_members.role, or the platform owner) can ADD or REMOVE equipment — enforced on the server
   (canManageEquipment) for the card, the API and chat; everyone can edit dates, tags and notes. COR is the master; the Excel sheet is import/export only.
   Excel export: card buttons (This month / Last month) or "export checklist" in chat → GET /api/daily-tasks/export
