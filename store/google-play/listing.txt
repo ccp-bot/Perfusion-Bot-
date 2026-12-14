@@ -2,30 +2,23 @@ APP NAME (30 max)
 COR Perfusion AI
 
 SHORT DESCRIPTION (80 max)
-AI assistant for perfusionists: cited answers, case logbook and team tools
+Ask about CPB, ECMO and cannulation, log your cases, keep team protocols at hand
 
 FULL DESCRIPTION (4000 max)
-COR is an AI assistant built for cardiovascular perfusionists, by a certified clinical perfusionist.
+COR is your AI-powered cardiovascular perfusion assistant — built for perfusionists.
 
-Ask a question and COR answers from perfusion references and your department's own protocols, with citations so you can check the source.
+Ask COR anything about cardiopulmonary bypass (CPB), ECMO, cannulation, anticoagulation, myocardial protection, blood gas management, circulatory arrest, mechanical support, and current guidelines from AmSECT, STS, and ELSO. Get clear, clinical, evidence-based answers in seconds.
 
-WHAT COR DOES
-• Perfusion answers: CPB, ECMO, cardioplegia, pediatrics and mechanical support, grounded in AmSECT standards and your saved protocols, with citations
-• Case logbook: log cases by talking to COR, then export them for ABCP recertification
-• Your department's knowledge: protocols, policies, equipment notes and lessons learned, shared with your team
-• Daily checklist: ask "What do I need to do today?" for a tap-to-check list of tasks and equipment that's expiring soon
-• Team tools: schedule, equipment and inventory tracking, with owner, admin and staff roles
-• Voice input: ask hands-free
-• Export to Excel and print case records
+WHAT YOU CAN DO
+• Ask COR — fast, focused answers to perfusion questions
+• Logbook — record and track your cases
+• Notes — keep your own notes and documents, organized in folders
+• History — your past chats, saved and searchable
+• Voice input — ask hands-free
+• Image attachments — snap a circuit, cannula, or equipment
 
-Each hospital's data is kept separate. If an answer looks wrong, tap "Something's wrong" to report it so it can be corrected.
-
-WHO IT'S FOR
-Licensed perfusionists, chief perfusionists, and new graduates.
+FOR TEAMS & INSTITUTIONS
+Hospitals and perfusion groups can share protocols, policies, equipment lists, checklists, schedules, and a shared knowledge base.
 
 IMPORTANT
-COR is a reference and education tool for licensed professionals. COR is not a medical device and does not diagnose, treat, cure, or prevent any medical condition. It does not replace your clinical judgment, your institution's protocols, or the manufacturer's instructions for use.
-
-COR is not HIPAA-compliant. Do not enter patient names, MRNs, dates of birth, or any other patient-identifying information.
-
-Privacy policy: https://www.cor-perfusion.com/privacy
+COR is an informational and educational tool for trained cardiovascular perfusionists. COR is not a medical device and does not diagnose, treat, cure, or prevent any medical condition. It does not provide medical advice, diagnosis, or treatment and is not a substitute for professional clinical judgment, your institution's protocols, or applicable standards of care. Always verify critical information independently. Never rely on COR for emergency or patient-specific decisions.

@@ -18,7 +18,7 @@ export default function TermsPage() {
     >
       <article style={{ maxWidth: 720, margin: "0 auto", lineHeight: 1.6 }}>
         <h1 style={{ color: "#e63946", marginBottom: 8 }}>Terms of Service</h1>
-        <p style={{ color: "#9ca3af", marginTop: 0 }}>Effective date: May 14, 2026</p>
+        <p style={{ color: "#9ca3af", marginTop: 0 }}>Effective date: December 14, 2026</p>
 
         <h2>1. Acceptance</h2>
         <p>
@@ -31,7 +31,7 @@ export default function TermsPage() {
           COR is an AI-powered reference tool for cardiovascular perfusionists. It provides
           conversational responses, allows you to save reference material (protocols, case notes,
           equipment), and offers scheduling and inventory tools. COR is delivered as a web
-          application and as an iOS application.
+          application and as iOS and Android applications.
         </p>
 
         <h2>3. Not a medical device</h2>
@@ -78,7 +78,12 @@ export default function TermsPage() {
 
         <h2>8. Termination</h2>
         <p>
-          You may delete your account at any time by contacting us. We may suspend or terminate
+          You may delete your account at any time from the menu in the app, or by contacting us
+          (see{" "}
+          <a href="/delete-account" style={{ color: "#e63946" }}>
+            how to delete your account
+          </a>
+          ). We may suspend or terminate
           accounts that violate these terms or that pose a risk to other users or to the integrity
           of the service.
         </p>
