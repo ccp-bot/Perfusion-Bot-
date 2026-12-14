@@ -27,7 +27,10 @@ export interface ExportInput {
   tasks: Task[]
   completions: CompletionRow[]   // the month ±7 days (daily/weekly) + ~7 months either side for quarterly tasks
   equipment: Equipment[]
+  itemChecks?: ItemCheckRow[]    // per-item checks this month (absent if the equipment_checks table isn't set up)
 }
+
+export interface ItemCheckRow { equipment_id: string; checked_on: string; checked_at: string; checked_by_name: string; logged_by_email: string | null }
 
 // ── Look (matches the hand-made workbook) ──────────────────────
 const FILL_HEADER = 'FFF3F3F3'
@@ -80,7 +83,7 @@ export async function loadExportInput(groupId: string, month: string, now = new 
   const quarterlyIds = state.tasks.filter(t => t.frequency === 'quarterly').map(t => t.id)
 
   const cols = 'task_id, task_code, completed_at, completed_on, done_by_name, logged_by_email, note'
-  const [monthQ, yearQ, groupQ] = await Promise.all([
+  const [monthQ, yearQ, groupQ, checksQ] = await Promise.all([
     tasksDb.from('task_completions').select(cols).eq('group_id', groupId)
       .gte('completed_on', addDays(monthStart, -7)).lte('completed_on', addDays(monthEnd, 13))
       .order('completed_at', { ascending: true }).range(0, 4999),
@@ -89,6 +92,8 @@ export async function loadExportInput(groupId: string, month: string, now = new 
           .gte('completed_on', addDays(monthStart, -220)).lte('completed_on', addDays(monthStart, 220)).order('completed_at', { ascending: true }).range(0, 999)
       : Promise.resolve({ data: [], error: null } as any),
     tasksDb.from('groups').select('name').eq('id', groupId).maybeSingle(),
+    tasksDb.from('equipment_checks').select('equipment_id, checked_on, checked_at, checked_by_name, logged_by_email').eq('group_id', groupId)
+      .gte('checked_on', monthStart).lte('checked_on', monthEnd).order('checked_at', { ascending: true }).range(0, 9999),
   ])
   setupCheck(monthQ.error); setupCheck(yearQ.error)
 
@@ -102,6 +107,7 @@ export async function loadExportInput(groupId: string, month: string, now = new 
     groupName: (groupQ.data as any)?.name || 'Perfusion',
     month, today: localDate(now), madeAt: now,
     tasks: state.tasks, completions, equipment: state.equipment,
+    itemChecks: checksQ.error ? undefined : (checksQ.data || []) as ItemCheckRow[],
   }
 }
 
@@ -246,7 +252,23 @@ export async function buildChecklistWorkbook(input: ExportInput): Promise<Buffer
     pc.addRow([])
   }
 
-  // ── 5. Completion log (every entry this month — the audit trail) ──
+  // ── 5. Equipment checks (each item checked, by whom and when — only once item checks are set up) ──
+  if (input.itemChecks) {
+    const ec = wb.addWorksheet('Equipment checks', { views: [{ state: 'frozen', ySplit: 3 }] })
+    font(ec.addRow([`Every equipment item checked in COR during ${MONTHS_LONG[m - 1]} ${y}, oldest first.`]))
+    ec.addRow([])
+    headerRow(ec, ['Date', 'Time', 'Area', 'Item', 'Checked by', 'Logged by'])
+    const eqById = new Map(equipment.map(e => [e.id, e]))
+    for (const c of input.itemChecks) {
+      const e = eqById.get(c.equipment_id)
+      const row = ec.addRow([xlDate(c.checked_on), localTime(new Date(c.checked_at)), e?.location || '', e?.item || '(removed item)', c.checked_by_name, c.logged_by_email || ''])
+      font(row)
+      row.getCell(1).numFmt = 'm/d/yyyy'
+    }
+    ;[11, 10, 14, 26, 18, 28].forEach((w, i) => { ec.getColumn(i + 1).width = w })
+  }
+
+  // ── 6. Completion log (every entry this month — the audit trail) ──
   const lg = wb.addWorksheet('Completion log', { views: [{ state: 'frozen', ySplit: 3 }] })
   font(lg.addRow([`Every task logged in COR during ${MONTHS_LONG[m - 1]} ${y}, oldest first.`]))
   lg.addRow([])

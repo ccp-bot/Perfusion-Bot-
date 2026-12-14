@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import {
   getChecklist, getCardData, markTasksDone, uncheckTask, updateEquipment, removeEquipment, undoLastCompletion, resolveName, zonedToUtc,
+  checkItem, uncheckItem,
   canManageEquipment, ADD_REMOVE_DENIED, TaskSetupError, type EquipmentChange,
 } from '../../lib/dailyTasks'
 
@@ -13,6 +14,8 @@ import {
 // POST /api/daily-tasks  { action: 'uncheck',   groupId, taskCode: 'D-03', userEmail }   (only your own check from today)
 // POST /api/daily-tasks  { action: 'equipment', groupId, changes: [{ id?, category?, location, item, tag?, expiration_date? }], userId, userEmail }
 // POST /api/daily-tasks  { action: 'removeEquipment', groupId, id, userId, userEmail }
+// POST /api/daily-tasks  { action: 'checkItem' | 'uncheckItem', groupId, equipmentId, userId, userEmail }
+//      → one item's check for today; the task completes itself when every item in its list is checked
 // Adding (a change with no id) and removing equipment: owners/admins only, checked here against group_members.
 // POST /api/daily-tasks  { action: 'undo',      groupId, userEmail, taskCode? }
 // complete / uncheck / equipment / removeEquipment also return the refreshed { card }.
@@ -73,6 +76,14 @@ export async function POST(req: NextRequest) {
       if (!(await canManageEquipment(groupId, who))) return NextResponse.json({ error: ADD_REMOVE_DENIED, message: ADD_REMOVE_DENIED }, { status: 403 })
       const message = await removeEquipment(groupId, String(body.id))
       return NextResponse.json({ success: true, message, card: await getCardData(groupId, who) })
+    }
+
+    if (action === 'checkItem' || action === 'uncheckItem') {
+      if (!body.equipmentId) return NextResponse.json({ error: 'Missing equipmentId' }, { status: 400 })
+      const r = action === 'checkItem'
+        ? await checkItem(groupId, String(body.equipmentId), await resolveName(userId, userEmail), who)
+        : await uncheckItem(groupId, String(body.equipmentId), who)
+      return NextResponse.json({ success: r.ok, message: r.message, card: await getCardData(groupId, who) }, { status: r.ok ? 200 : 409 })
     }
 
     if (action === 'undo') {

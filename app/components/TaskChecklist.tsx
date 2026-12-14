@@ -9,7 +9,11 @@
 
 import { useCallback, useEffect, useState } from 'react'
 
-export interface CardEquipItem { id: string; item: string; location: string; notes: string | null; tag: string | null; expiration: string | null; expires: string | null; daysLeft: number | null; expiredNoDate?: boolean; noExpiry?: boolean }
+export interface CardEquipItem {
+  id: string; item: string; location: string; notes: string | null; tag: string | null; expiration: string | null; expires: string | null
+  daysLeft: number | null; expiredNoDate?: boolean; noExpiry?: boolean
+  checked?: { by: string; time: string; mine: boolean } | null // checked today
+}
 export interface CardEquipGroup { category: string; noun: string; plural: string; showTag: boolean; location: string; byLocation?: boolean; items: CardEquipItem[] }
 export interface CardTask {
   code: string
@@ -35,6 +39,7 @@ export interface CardData {
   setUp: boolean
   exportHint?: boolean
   canManage?: boolean // owner/admin: may add and remove equipment
+  itemChecks?: boolean // each equipment item has its own checkbox (equipment_checks table is there)
 }
 
 const GREEN = '#22c55e'
@@ -59,6 +64,20 @@ function optimistic(d: CardData, code: string, checking: boolean, me: string): C
   }
   return recount({ ...d, daily: d.daily.map(flip), dueToday: d.dueToday.map(flip), overdue: d.overdue.map(flip) })
 }
+/** Instant feedback for an item checkbox; when the last item is checked the task shows done. The server's reply replaces it. */
+function optimisticItem(d: CardData, equipmentId: string, checking: boolean, me: string): CardData {
+  const fix = (t: CardTask): CardTask => {
+    if (!t.equipment || !t.equipment.items.some(i => i.id === equipmentId)) return t
+    const items = t.equipment.items.map(i => i.id !== equipmentId ? i : { ...i, checked: checking ? { by: me, time: nowLabel(), mine: true } : null })
+    const all = items.length > 0 && items.every(i => i.checked)
+    const wasDone = t.status === 'done'
+    const status: CardTask['status'] = all ? 'done' : wasDone ? 'due' : t.status
+    const caption = all ? (wasDone ? t.caption : `${me} · ${nowLabel()}`) : (wasDone ? '' : t.caption)
+    return { ...t, status, caption, equipment: { ...t.equipment, items } }
+  }
+  return recount({ ...d, daily: d.daily.map(fix), dueToday: d.dueToday.map(fix), overdue: d.overdue.map(fix) })
+}
+
 function expiryTone(daysLeft: number | null): 'red' | 'amber' | 'grey' | null {
   if (daysLeft == null) return null
   if (daysLeft < 0) return 'red'
@@ -85,6 +104,21 @@ function Checkbox({ done, overdue, busy }: { done: boolean; overdue: boolean; bu
     </span>
   )
 }
+/** Task box for a list checked item by item: empty → "2/5" → green check. Tapping it opens the list. */
+function ProgressBox({ checked, total, done, overdue }: { checked: number; total: number; done: boolean; overdue: boolean }) {
+  if (done) return <Checkbox done overdue={false} busy={false} />
+  const partial = checked > 0
+  return (
+    <span style={{
+      width: 26, height: 26, borderRadius: 8, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+      border: `2px solid ${partial ? '#f59e0b' : overdue ? RED : 'rgba(255,255,255,0.28)'}`,
+      fontSize: '0.56rem', fontWeight: 700, color: '#fcd34d', letterSpacing: '-0.02em',
+    }}>
+      {partial ? `${checked}/${total}` : ''}
+    </span>
+  )
+}
+
 function Pill({ text, tone, small }: { text: string; tone: 'red' | 'amber' | 'grey'; small?: boolean }) {
   const c = tone === 'red' ? { bg: 'rgba(230,57,70,0.16)', fg: '#fca5a5' }
     : tone === 'amber' ? { bg: 'rgba(245,158,11,0.16)', fg: '#fcd34d' }
@@ -93,10 +127,11 @@ function Pill({ text, tone, small }: { text: string; tone: 'red' | 'amber' | 'gr
 }
 
 /** One equipment item, three lines:  Name  Tag: 123456  /  Exp 1/4/27 · OR carts  [24 days]  /  note */
-function ItemLines({ item, tag, showTag, expires, daysLeft, where, notes, expiredNoDate, noExpiry }: {
+function ItemLines({ item, tag, showTag, expires, daysLeft, where, notes, expiredNoDate, noExpiry, checkedBy }: {
   item: string; tag: string | null; showTag: boolean; expires: string | null; daysLeft: number | null; where?: string | null; notes?: string | null
   expiredNoDate?: boolean // a cart with no expiration date counts as expired
   noExpiry?: boolean      // switched to "doesn't expire"
+  checkedBy?: string | null // "Anderson · 7:12 AM" when checked today
 }) {
   if (expiredNoDate) daysLeft = -1
   const tone = noExpiry ? null : expiryTone(daysLeft)
@@ -117,6 +152,7 @@ function ItemLines({ item, tag, showTag, expires, daysLeft, where, notes, expire
         {where && <span style={{ fontSize: '0.74rem', color: MUTED }}>· {where}</span>}
         {tone && daysLeft != null && <Pill text={expiryLabel(daysLeft)} tone={tone} small />}
       </span>
+      {checkedBy && <span style={{ display: 'block', fontSize: '0.72rem', color: '#86efac', marginTop: '0.15rem' }}>✓ {checkedBy}</span>}
       {notes && <span style={{ display: 'block', fontSize: '0.72rem', color: '#94a3b8', fontStyle: 'italic', marginTop: '0.15rem' }}>{notes}</span>}
     </span>
   )
@@ -199,6 +235,21 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
       const { ok, j } = await post(checking ? { action: 'complete', taskCodes: [t.code] } : { action: 'uncheck', taskCode: t.code })
       if (!ok) { if (!j.card) setData(before); setNote({ text: j.message || j.error || "Couldn't save. Try again.", ok: false }) }
       else if (j.message && /already logged/i.test(j.message)) setNote({ text: j.message.split('\n')[0], ok: false })
+    } catch { setData(before); setNote({ text: "Couldn't save. Check your connection and try again.", ok: false }) }
+    setBusy(null)
+  }
+
+  // ── Check / uncheck one item ──
+  async function toggleItem(it: CardEquipItem) {
+    if (!data || !groupId || busy) return
+    if (it.checked && !it.checked.mine) { setNote({ text: `${it.item} was checked by ${it.checked.by}. Only they can uncheck it.`, ok: false }); return }
+    const checking = !it.checked
+    const before = data
+    setBusy(`item:${it.id}`); setNote(null)
+    setData(optimisticItem(data, it.id, checking, userName || (userEmail || '').split('@')[0] || 'You'))
+    try {
+      const { ok, j } = await post({ action: checking ? 'checkItem' : 'uncheckItem', equipmentId: it.id })
+      if (!ok) { if (!j.card) setData(before); setNote({ text: j.message || j.error || "Couldn't save. Try again.", ok: false }) }
     } catch { setData(before); setNote({ text: "Couldn't save. Check your connection and try again.", ok: false }) }
     setBusy(null)
   }
@@ -398,13 +449,22 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
         const showWhere = !g.byLocation && it.location && it.location !== g.location && !it.item.toLowerCase().includes(it.location.toLowerCase())
         return (
           <div key={it.id}>{heading}
-          <button onClick={() => startEdit(it)} style={{
-            display: 'flex', alignItems: 'center', gap: '0.6rem', width: '100%', minHeight: 46, padding: '0.5rem 0',
-            background: 'transparent', border: 'none', borderBottom: LINE, textAlign: 'left', cursor: 'pointer', color: 'inherit', font: 'inherit',
-          }}>
-            <ItemLines item={it.item} tag={it.tag} showTag={g.showTag} expires={it.expires} daysLeft={it.daysLeft} where={showWhere ? it.location : null} notes={it.notes} expiredNoDate={it.expiredNoDate} noExpiry={it.noExpiry} />
-            <Pencil />
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', borderBottom: LINE }}>
+            {data.itemChecks && (
+              <button onClick={() => toggleItem(it)} disabled={busy === `item:${it.id}`} aria-pressed={!!it.checked} aria-label={`${it.checked ? 'Uncheck' : 'Check'} ${it.item}`}
+                style={{ background: 'transparent', border: 'none', padding: '0.5rem 0.6rem 0.5rem 0', cursor: 'pointer', display: 'flex', alignSelf: 'stretch', alignItems: 'center' }}>
+                <Checkbox done={!!it.checked} overdue={false} busy={busy === `item:${it.id}`} />
+              </button>
+            )}
+            <button onClick={() => startEdit(it)} style={{
+              flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: '0.6rem', minHeight: 46, padding: '0.5rem 0',
+              background: 'transparent', border: 'none', textAlign: 'left', cursor: 'pointer', color: 'inherit', font: 'inherit',
+            }}>
+              <ItemLines item={it.item} tag={it.tag} showTag={g.showTag} expires={it.expires} daysLeft={it.daysLeft} where={showWhere ? it.location : null} notes={it.notes}
+                expiredNoDate={it.expiredNoDate} noExpiry={it.noExpiry} checkedBy={it.checked ? `${it.checked.by} · ${it.checked.time}` : null} />
+              <Pencil />
+            </button>
+          </div>
           </div>
         )
       })}
@@ -443,16 +503,26 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
       )
     }
 
-    // Task with equipment: box checks it off, name opens the dropdown
+    // Task with equipment. With item checks: each item has its own box, the task box shows progress (tap = open list).
+    // Without (table not set up, or an empty list): the task box checks the whole task off.
     const g = t.equipment
     const isOpen = open.has(t.code)
+    const perItem = !!data.itemChecks && g.items.length > 0
+    const checkedCount = g.items.filter(i => i.checked).length
     return (
       <div key={t.code} style={{ borderBottom: LINE }}>
         <div style={{ display: 'flex', alignItems: 'center', minHeight: 48 }}>
+          {perItem ? (
+            <button onClick={() => toggleOpen(t.code)} aria-label={`${t.name}: ${checkedCount} of ${g.items.length} checked`}
+              style={{ background: 'transparent', border: 'none', padding: '0.45rem 0.75rem 0.45rem 0.1rem', cursor: 'pointer', display: 'flex' }}>
+              <ProgressBox checked={checkedCount} total={g.items.length} done={done} overdue={overdue} />
+            </button>
+          ) : (
           <button onClick={() => toggle(t)} disabled={busy === t.code} aria-pressed={done} aria-label={`Mark ${t.name} ${done ? 'not done' : 'done'}`}
             style={{ background: 'transparent', border: 'none', padding: '0.45rem 0.75rem 0.45rem 0.1rem', cursor: 'pointer', display: 'flex' }}>
             <Checkbox done={done} overdue={overdue} busy={busy === t.code} />
           </button>
+          )}
           <button onClick={() => toggleOpen(t.code)} aria-expanded={isOpen} style={{
             flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.45rem 0.1rem 0.45rem 0',
             background: 'transparent', border: 'none', textAlign: 'left', cursor: 'pointer', color: 'inherit', font: 'inherit',
@@ -515,7 +585,7 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
       {note && <div style={{ fontSize: '0.78rem', color: note.ok ? '#86efac' : '#fcd34d', marginTop: '0.6rem' }}>{note.text}</div>}
       {!data.exportHint && exportRow}
       <div style={{ fontSize: '0.74rem', color: MUTED, marginTop: '0.75rem', lineHeight: 1.45 }}>
-        Tap the box when a task is done.{anyEquipment ? ' Tap a task’s name to see and edit its equipment.' : ''}
+        Tap the box when a task is done.{anyEquipment ? (data.itemChecks ? ' For ECMOs, carts and liver set up, open the list and check each item — the task completes when they’re all checked.' : ' Tap a task’s name to see and edit its equipment.') : ''}
       </div>
     </div>
   )

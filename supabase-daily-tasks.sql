@@ -66,6 +66,20 @@ alter table public.equipment_items add column if not exists sort_order int;  -- 
 alter table public.equipment_items add column if not exists does_not_expire boolean not null default false;  -- e.g. ECMO 1/4" dry, Cell saver
 create index if not exists equipment_items_group_exp_idx on public.equipment_items (group_id, expiration_date);
 
+-- Per-item checks: one row per equipment item per day (Check ECMOs / carts / liver set up)
+create table if not exists public.equipment_checks (
+  id               uuid primary key default gen_random_uuid(),
+  group_id         bigint not null,
+  equipment_id     uuid not null references public.equipment_items(id) on delete cascade,
+  checked_on       date not null,                     -- the department's local date (Pacific)
+  checked_at       timestamptz not null default now(),
+  checked_by_name  text not null,
+  logged_by_email  text,
+  created_at       timestamptz not null default now(),
+  unique (equipment_id, checked_on)
+);
+create index if not exists equipment_checks_group_day_idx on public.equipment_checks (group_id, checked_on);
+
 -- Most recent completion of each task (what the due/overdue math runs on)
 create or replace view public.task_last_done with (security_invoker = on) as
   select distinct on (task_id) task_id, group_id, completed_at, completed_on, done_by_name
@@ -77,6 +91,7 @@ create or replace view public.task_last_done with (security_invoker = on) as
 alter table public.daily_tasks      enable row level security;
 alter table public.task_completions enable row level security;
 alter table public.equipment_items  enable row level security;
+alter table public.equipment_checks enable row level security;
 
 
 -- ── PART 2: UC DAVIS TASK LIST ──────────────────────────────────────────────

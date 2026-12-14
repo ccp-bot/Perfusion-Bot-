@@ -483,6 +483,14 @@ export async function markTasksDone(input: MarkDoneInput, now = new Date()): Pro
   if (rows.length) {
     const { error } = await tasksDb.from('task_completions').insert(rows)
     setupCheck(error)
+    // A task with an equipment list ("checked the carts") checks every item in it for that day
+    const cats = logged.map(t => t.equipment_category).filter(Boolean) as string[]
+    if (cats.length) {
+      const itemRows = state.equipment
+        .filter(e => cats.some(c => c.toLowerCase() === (e.category || '').toLowerCase()))
+        .map(e => ({ group_id: input.groupId, equipment_id: e.id, checked_on: whenDay, checked_at: when.toISOString(), checked_by_name: input.doneByName, logged_by_email: input.loggedByEmail || null }))
+      if (itemRows.length) await tasksDb.from('equipment_checks').upsert(itemRows, { onConflict: 'equipment_id,checked_on', ignoreDuplicates: true }) // table may not exist yet — fine
+    }
   }
 
   const out: string[] = []
@@ -536,6 +544,7 @@ export async function undoLastCompletion(groupId: string, loggedByEmail: string 
   if (!row) return code ? `I don't see a ${code} entry you logged in the last 24 hours.` : "I don't see anything you logged in the last 24 hours."
   const { error: delErr } = await tasksDb.from('task_completions').delete().eq('id', row.id)
   setupCheck(delErr)
+  await clearItemChecksFrom(groupId, row.completed_at, loggedByEmail)
   const { data: t } = await tasksDb.from('daily_tasks').select('name').eq('id', row.task_id).maybeSingle()
   return `Removed the log for **${t?.name || row.task_code}** (${row.done_by_name}, ${localTime(new Date(row.completed_at))}).`
 }
@@ -679,7 +688,12 @@ export interface CardEquipItem {
   daysLeft: number | null
   expiredNoDate: boolean            // cart with no date → treated as expired
   noExpiry: boolean                 // switched to "doesn't expire"
+  checked: { by: string; time: string; mine: boolean } | null  // checked today (per-item checkbox)
 }
+
+// ── Per-item checks (equipment_checks: one row per item per day) ──
+export interface ItemCheck { equipment_id: string; checked_at: string; checked_by_name: string; logged_by_email: string | null }
+export const AUTO_NOTE = 'All items checked' // task completion written when the last item in its list is checked
 export interface CardEquipGroup {
   category: string                  // 'ECMO'
   noun: string                      // 'circuit'
@@ -701,7 +715,9 @@ export function equipKind(category: string) {
   return EQUIP_KINDS[category.toLowerCase()] || { noun: 'item', plural: 'items', showTag: true, location: category, byLocation: false }
 }
 
-export function buildEquipGroup(category: string, equipment: Equipment[], today: string): CardEquipGroup {
+export function buildEquipGroup(category: string, equipment: Equipment[], today: string, checks: ItemCheck[] = [], myEmail?: string | null): CardEquipGroup {
+  const me = (myEmail || '').toLowerCase()
+  const checkOf = new Map(checks.map(c => [c.equipment_id, c]))
   const kind = equipKind(category)
   const inGroup = equipment.filter(e => (e.category || '').toLowerCase() === category.toLowerCase())
   const ord = (e: Equipment) => e.sort_order ?? 1e9
@@ -719,6 +735,11 @@ export function buildEquipGroup(category: string, equipment: Equipment[], today:
       daysLeft: expDate(e) ? diffDays(expDate(e)!, today) : null,
       expiredNoDate: missingDate(e) && noDateMeansExpired(category),
       noExpiry: !!e.does_not_expire,
+      checked: checkOf.has(e.id) ? {
+        by: checkOf.get(e.id)!.checked_by_name,
+        time: localTime(new Date(checkOf.get(e.id)!.checked_at)),
+        mine: !!me && (checkOf.get(e.id)!.logged_by_email || '').toLowerCase() === me,
+      } : null,
     }))
   return { category, ...kind, showTag: kind.showTag || items.some(i => !!i.tag), items }
 }
@@ -734,18 +755,19 @@ export interface CardData {
   setUp: boolean
   exportHint?: boolean              // they asked to export → card shows the Excel buttons up top
   canManage: boolean                // owner/admin → may add and remove equipment (everyone may edit)
+  itemChecks: boolean               // equipment_checks table exists → each item has its own checkbox
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
-export function buildCardData(list: TodayList, todayLogs: { task_id: string; logged_by_email: string | null }[], myEmail: string | null | undefined, setUp = true, equipment: Equipment[] = [], canManage = false): CardData {
+export function buildCardData(list: TodayList, todayLogs: { task_id: string; logged_by_email: string | null }[], myEmail: string | null | undefined, setUp = true, equipment: Equipment[] = [], canManage = false, checks: ItemCheck[] = [], itemChecks = false): CardData {
   const { today } = list
   const me = (myEmail || '').toLowerCase()
   const myToday = new Set(todayLogs.filter(l => me && (l.logged_by_email || '').toLowerCase() === me).map(l => l.task_id))
 
   const toCard = (e: ListEntry): CardTask => {
     const card = toCardBase(e)
-    return e.task.equipment_category ? { ...card, equipment: buildEquipGroup(e.task.equipment_category, equipment, today) } : card
+    return e.task.equipment_category ? { ...card, equipment: buildEquipGroup(e.task.equipment_category, equipment, today, checks, myEmail) } : card
   }
   const toCardBase = (e: ListEntry): CardTask => {
     const st = e.status
@@ -783,6 +805,7 @@ export function buildCardData(list: TodayList, todayLogs: { task_id: string; log
     total: all.length,
     setUp,
     canManage,
+    itemChecks,
   }
 }
 function cap(s: string): string { return s.charAt(0).toUpperCase() + s.slice(1) }
@@ -810,12 +833,17 @@ export async function canManageEquipment(groupId: string, who: Who): Promise<boo
 /** Card data + plain-text version for a group, as seen by one user (so they can uncheck their own taps). */
 export async function getChecklist(groupId: string, who: Who = {}, now = new Date()): Promise<{ card: CardData; text: string }> {
   const [{ state, list, text }, manage] = await Promise.all([getTodayList(groupId, now), canManageEquipment(groupId, who)])
-  const { data, error } = await tasksDb.from('task_completions')
-    .select('task_id, logged_by_email')
-    .eq('group_id', groupId)
-    .eq('completed_on', list.today)
+  const [{ data, error }, checksQ] = await Promise.all([
+    tasksDb.from('task_completions').select('task_id, logged_by_email').eq('group_id', groupId).eq('completed_on', list.today),
+    tasksDb.from('equipment_checks').select('equipment_id, checked_at, checked_by_name, logged_by_email').eq('group_id', groupId).eq('checked_on', list.today),
+  ])
   setupCheck(error)
-  return { card: buildCardData(list, (data || []) as any[], who.email, state.tasks.length > 0 || state.equipment.length > 0, state.equipment, manage), text }
+  const itemChecks = !checksQ.error
+  return {
+    card: buildCardData(list, (data || []) as any[], who.email, state.tasks.length > 0 || state.equipment.length > 0, state.equipment, manage,
+      (checksQ.data || []) as ItemCheck[], itemChecks),
+    text,
+  }
 }
 export async function getCardData(groupId: string, who: Who = {}, now = new Date()): Promise<CardData> {
   return (await getChecklist(groupId, who, now)).card
@@ -832,7 +860,7 @@ export async function uncheckTask(groupId: string, taskCode: string, userEmail: 
   setupCheck(tErr)
   if (!task) return 'That task is not on the list.'
   const { data: rows, error } = await tasksDb.from('task_completions')
-    .select('id, logged_by_email, done_by_name')
+    .select('id, logged_by_email, done_by_name, completed_at')
     .eq('task_id', task.id)
     .eq('completed_on', localDate(now))
     .order('completed_at', { ascending: false })
@@ -844,7 +872,14 @@ export async function uncheckTask(groupId: string, taskCode: string, userEmail: 
   }
   const { error: delErr } = await tasksDb.from('task_completions').delete().eq('id', (mine as any).id)
   setupCheck(delErr)
+  await clearItemChecksFrom(groupId, (mine as any).completed_at, userEmail)
   return `Unchecked ${task.name}.`
+}
+
+/** Undoing a whole-task log ("checked the carts") also clears the item checks it made (same person, same moment). */
+async function clearItemChecksFrom(groupId: string, completedAt: string | null | undefined, email: string) {
+  if (!completedAt) return
+  await tasksDb.from('equipment_checks').delete().eq('group_id', groupId).eq('checked_at', new Date(completedAt).toISOString()).ilike('logged_by_email', email) // table may not exist yet — fine
 }
 
 /** Remove an item from the equipment list (retired circuit, added by mistake). */
@@ -856,4 +891,69 @@ export async function removeEquipment(groupId: string, id: string): Promise<stri
   const { error: delErr } = await tasksDb.from('equipment_items').delete().eq('id', id).eq('group_id', groupId)
   setupCheck(delErr)
   return `Removed ${row.item} from the equipment list.`
+}
+
+/** Check one item for today. When it's the last unchecked item in its list, the task completes itself. */
+export async function checkItem(groupId: string, equipmentId: string, byName: string, who: Who, now = new Date()): Promise<{ ok: boolean; message: string }> {
+  if (!hasServiceKey) throw new TaskSetupError('Daily tasks need the SUPABASE_SERVICE_ROLE_KEY environment variable in Vercel.')
+  const today = localDate(now)
+  const { data: eq, error: eqErr } = await tasksDb.from('equipment_items').select('id, item, category').eq('group_id', groupId).eq('id', equipmentId).maybeSingle()
+  setupCheck(eqErr)
+  if (!eq) return { ok: false, message: 'That item is no longer on the list.' }
+  const { error } = await tasksDb.from('equipment_checks').insert({
+    group_id: groupId, equipment_id: equipmentId, checked_on: today, checked_at: now.toISOString(), checked_by_name: byName, logged_by_email: who.email || null,
+  })
+  if (error) {
+    if (error.code === '23505') return { ok: false, message: `${eq.item} was already checked today.` }
+    setupCheck(error)
+  }
+  await completeIfAllChecked(groupId, eq.category, byName, who, now)
+  return { ok: true, message: `Checked ${eq.item}.` }
+}
+
+/** Uncheck one item (only the person who checked it). The task is no longer complete, so its automatic completion goes. */
+export async function uncheckItem(groupId: string, equipmentId: string, who: Who, now = new Date()): Promise<{ ok: boolean; message: string }> {
+  if (!hasServiceKey) throw new TaskSetupError('Daily tasks need the SUPABASE_SERVICE_ROLE_KEY environment variable in Vercel.')
+  const today = localDate(now)
+  const [{ data: eq }, { data: rows, error }] = await Promise.all([
+    tasksDb.from('equipment_items').select('id, item, category').eq('group_id', groupId).eq('id', equipmentId).maybeSingle(),
+    tasksDb.from('equipment_checks').select('id, checked_by_name, logged_by_email').eq('group_id', groupId).eq('equipment_id', equipmentId).eq('checked_on', today),
+  ])
+  setupCheck(error)
+  const row = (rows || [])[0] as any
+  const name = (eq as any)?.item || 'That item'
+  if (!row) return { ok: false, message: `${name} isn't checked today.` }
+  if ((row.logged_by_email || '').toLowerCase() !== (who.email || '').toLowerCase()) {
+    return { ok: false, message: `${name} was checked by ${row.checked_by_name}. Only they can uncheck it.` }
+  }
+  const { error: delErr } = await tasksDb.from('equipment_checks').delete().eq('id', row.id)
+  setupCheck(delErr)
+  if ((eq as any)?.category) {
+    const { data: tasks } = await tasksDb.from('daily_tasks').select('id').eq('group_id', groupId).ilike('equipment_category', (eq as any).category)
+    for (const t of (tasks || []) as any[]) {
+      await tasksDb.from('task_completions').delete().eq('task_id', t.id).eq('completed_on', today).eq('note', AUTO_NOTE)
+    }
+  }
+  return { ok: true, message: `Unchecked ${name}.` }
+}
+
+async function completeIfAllChecked(groupId: string, category: string | null, byName: string, who: Who, now: Date) {
+  if (!category) return
+  const today = localDate(now)
+  const [{ data: items }, { data: checks }, { data: tasks }] = await Promise.all([
+    tasksDb.from('equipment_items').select('id').eq('group_id', groupId).ilike('category', category),
+    tasksDb.from('equipment_checks').select('equipment_id').eq('group_id', groupId).eq('checked_on', today),
+    tasksDb.from('daily_tasks').select('id, task_code').eq('group_id', groupId).eq('active', true).ilike('equipment_category', category),
+  ])
+  const checked = new Set(((checks || []) as any[]).map(c => c.equipment_id))
+  if (!items?.length || !(items as any[]).every(i => checked.has(i.id))) return
+  for (const t of (tasks || []) as any[]) {
+    const { data: done } = await tasksDb.from('task_completions').select('id').eq('task_id', t.id).eq('completed_on', today).limit(1)
+    if (done && done.length) continue
+    const { error } = await tasksDb.from('task_completions').insert({
+      group_id: groupId, task_id: t.id, task_code: t.task_code, completed_at: now.toISOString(), completed_on: today,
+      done_by_name: byName, done_by_user_id: who.userId || null, logged_by_email: who.email || null, note: AUTO_NOTE,
+    })
+    setupCheck(error)
+  }
 }

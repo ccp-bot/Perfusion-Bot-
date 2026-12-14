@@ -38,8 +38,10 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
 - task_completions — completion log (task, completed_at, completed_on = Pacific date, done_by_name, logged_by_email)
 - equipment_items — equipment per group (location, item, tag, expiration_date, category, updated_by) — the master list
   (daily_tasks.equipment_category links a task to an equipment category)
+- equipment_checks — per-item checks (equipment_id, checked_on = Pacific date, checked_at, checked_by_name, logged_by_email;
+  unique per item per day; cascades when an item is removed)
 - task_last_done — view: latest completion per task
-  (these three tables have RLS on with no policies — only the server, via SUPABASE_SERVICE_ROLE_KEY, can read/write)
+  (these tables have RLS on with no policies — only the server, via SUPABASE_SERVICE_ROLE_KEY, can read/write)
 
 ## UI Design
 - Color scheme: dark navy #080b12, sidebar #0d1117, red accent #e63946
@@ -91,6 +93,11 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
   expire" (equipment_items.does_not_expire; e.g. ECMO 1/4" dry, Cell saver): shows grey "No expiration", never expires.
   equipment_items.sort_order = manual order within the dropdown. ECMO (byLocation) shows CTICU / PICU headings, ordered
   by each location's first item; Carts and Liver are one flat list in sort_order. New items go to the end. Equipment tasks show no item-count line.
+  Per-item checks (once equipment_checks exists; until then one box per task): each item has its own checkbox with
+  "✓ Name · time"; the task box shows progress (2/6 amber → green check) and tapping it opens the list. Checking the
+  last item auto-logs the task (note 'All items checked', logged to that person); unchecking any item removes that
+  automatic log. Only the person who checked an item can uncheck it. "checked the carts" in chat checks every item;
+  undo / uncheck of that log clears the item checks it made. Excel export gets an "Equipment checks" tab.
   Only owners/admins (group_members.role, or the platform owner) can ADD or REMOVE equipment — enforced on the server
   (canManageEquipment) for the card, the API and chat; everyone can edit dates, tags and notes. COR is the master; the Excel sheet is import/export only.
   Excel export: card buttons (This month / Last month) or "export checklist" in chat → GET /api/daily-tasks/export
