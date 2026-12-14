@@ -109,17 +109,30 @@ function Checkbox({ done, overdue, busy }: { done: boolean; overdue: boolean; bu
     </span>
   )
 }
-/** Task box for a list checked item by item: empty → "2/5" → green check. Tapping it opens the list. */
-function ProgressBox({ checked, total, done, overdue }: { checked: number; total: number; done: boolean; overdue: boolean }) {
-  if (done) return <Checkbox done overdue={false} busy={false} />
-  const partial = checked > 0
+/**
+ * Progress for a task that's a list (ECMOs, carts, liver set up). A circle, not a square, so it never reads as a
+ * checkbox: the ring fills as items are checked (amber), then turns into a solid green check when all are done.
+ */
+function ProgressRing({ checked, total, done }: { checked: number; total: number; done: boolean }) {
+  const size = 28, r = 11.5, c = 2 * Math.PI * r
+  if (done) {
+    return (
+      <span style={{ width: size, height: size, borderRadius: '50%', background: GREEN, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#052e14" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+      </span>
+    )
+  }
+  const frac = total ? Math.min(1, checked / total) : 0
   return (
-    <span style={{
-      width: 26, height: 26, borderRadius: 8, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
-      border: `2px solid ${partial ? '#f59e0b' : overdue ? RED : 'rgba(255,255,255,0.28)'}`,
-      fontSize: '0.56rem', fontWeight: 700, color: '#fcd34d', letterSpacing: '-0.02em',
-    }}>
-      {partial ? `${checked}/${total}` : ''}
+    <span style={{ position: 'relative', width: size, height: size, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ position: 'absolute', inset: 0, transform: 'rotate(-90deg)' }} aria-hidden="true">
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="rgba(255,255,255,0.14)" strokeWidth="2.5" />
+        {frac > 0 && <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#f59e0b" strokeWidth="2.5" strokeLinecap="round"
+          strokeDasharray={`${c * frac} ${c}`} style={{ transition: 'stroke-dasharray 0.3s ease' }} />}
+      </svg>
+      <span style={{ position: 'relative', fontSize: '0.6rem', fontWeight: 700, letterSpacing: '-0.02em', color: frac > 0 ? '#fcd34d' : '#94a3b8' }}>
+        {checked}/{total}
+      </span>
     </span>
   )
 }
@@ -465,22 +478,35 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
         const showWhere = !g.byLocation && it.location && it.location !== g.location && !it.item.toLowerCase().includes(it.location.toLowerCase())
         return (
           <div key={it.id}>{heading}
-          <div style={{ display: 'flex', alignItems: 'center', borderBottom: LINE }}>
-            {data.itemChecks && g.checkable !== false && (
-              <button onClick={() => toggleItem(it)} disabled={busy === `item:${it.id}`} aria-pressed={!!it.checked} aria-label={`${it.checked ? 'Uncheck' : 'Check'} ${it.item}`}
-                style={{ background: 'transparent', border: 'none', padding: '0.5rem 0.6rem 0.5rem 0', cursor: 'pointer', display: 'flex', alignSelf: 'stretch', alignItems: 'center' }}>
+          {data.itemChecks && g.checkable !== false ? (
+            // Checkable item: the whole row is the checkbox; the pencil edits
+            <div style={{ display: 'flex', alignItems: 'stretch', borderBottom: LINE }}>
+              <button onClick={() => toggleItem(it)} disabled={busy === `item:${it.id}`} aria-pressed={!!it.checked} aria-label={`${it.checked ? 'Uncheck' : 'Check'} ${it.item}`} style={{
+                flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: '0.65rem', minHeight: 50, padding: '0.5rem 0',
+                background: 'transparent', border: 'none', textAlign: 'left', cursor: 'pointer', color: 'inherit', font: 'inherit',
+              }}>
                 <Checkbox done={!!it.checked} overdue={false} busy={busy === `item:${it.id}`} />
+                <ItemLines item={it.item} tag={it.tag} showTag={g.showTag} expires={it.expires} daysLeft={it.daysLeft} where={showWhere ? it.location : null} notes={it.notes}
+                  expiredNoDate={it.expiredNoDate} noExpiry={it.noExpiry} checkedBy={it.checked ? `${it.checked.by} · ${it.checked.time}` : null} />
               </button>
-            )}
+              <button onClick={() => startEdit(it)} aria-label={`Edit ${it.item}`} style={{
+                width: 44, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'flex-end',
+                background: 'transparent', border: 'none', cursor: 'pointer', padding: 0,
+              }}>
+                <Pencil />
+              </button>
+            </div>
+          ) : (
+            // Inventory (or item checks not set up yet): tap the row to edit
             <button onClick={() => startEdit(it)} style={{
-              flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: '0.6rem', minHeight: 46, padding: '0.5rem 0',
-              background: 'transparent', border: 'none', textAlign: 'left', cursor: 'pointer', color: 'inherit', font: 'inherit',
+              display: 'flex', alignItems: 'center', gap: '0.6rem', width: '100%', minHeight: 46, padding: '0.5rem 0',
+              background: 'transparent', border: 'none', borderBottom: LINE, textAlign: 'left', cursor: 'pointer', color: 'inherit', font: 'inherit',
             }}>
               <ItemLines item={it.item} tag={it.tag} showTag={g.showTag} expires={it.expires} daysLeft={it.daysLeft} where={showWhere ? it.location : null} notes={it.notes}
                 expiredNoDate={it.expiredNoDate} noExpiry={it.noExpiry} checkedBy={it.checked ? `${it.checked.by} · ${it.checked.time}` : null} />
               <Pencil />
             </button>
-          </div>
+          )}
           </div>
         )
       })}
@@ -525,15 +551,33 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
     const isOpen = open.has(t.code)
     const perItem = !!data.itemChecks && g.items.length > 0
     const checkedCount = g.items.filter(i => i.checked).length
+    if (perItem) {
+      const left = g.items.length - checkedCount
+      const guide = done ? t.caption
+        : checkedCount === 0 ? `Tap to check each ${g.noun}`
+        : `${left} ${left === 1 ? g.noun : g.plural} left`
+      return (
+        <div key={t.code} style={{ borderBottom: LINE }}>
+          <button onClick={() => toggleOpen(t.code)} aria-expanded={isOpen} aria-label={`${t.name}: ${checkedCount} of ${g.items.length} checked`} style={{
+            display: 'flex', alignItems: 'center', gap: '0.65rem', width: '100%', minHeight: 52, padding: '0.45rem 0.1rem',
+            background: 'transparent', border: 'none', textAlign: 'left', cursor: 'pointer', color: 'inherit', font: 'inherit',
+          }}>
+            <ProgressRing checked={checkedCount} total={g.items.length} done={done} />
+            <span style={{ flex: 1, minWidth: 0 }}>
+              {name}
+              {guide && <span style={{ display: 'block', fontSize: '0.74rem', color: !done && checkedCount === 0 ? '#93c5fd' : MUTED, marginTop: '0.12rem' }}>{guide}</span>}
+            </span>
+            {overdue && <Pill text={`${t.daysOverdue} day${t.daysOverdue === 1 ? '' : 's'} late`} tone="red" />}
+            <Chevron open={isOpen} />
+          </button>
+          {isOpen && equipmentPanel(g)}
+        </div>
+      )
+    }
     return (
       <div key={t.code} style={{ borderBottom: LINE }}>
         <div style={{ display: 'flex', alignItems: 'center', minHeight: 48 }}>
-          {perItem ? (
-            <button onClick={() => toggleOpen(t.code)} aria-label={`${t.name}: ${checkedCount} of ${g.items.length} checked`}
-              style={{ background: 'transparent', border: 'none', padding: '0.45rem 0.75rem 0.45rem 0.1rem', cursor: 'pointer', display: 'flex' }}>
-              <ProgressBox checked={checkedCount} total={g.items.length} done={done} overdue={overdue} />
-            </button>
-          ) : (
+          {(
           <button onClick={() => toggle(t)} disabled={busy === t.code} aria-pressed={done} aria-label={`Mark ${t.name} ${done ? 'not done' : 'done'}`}
             style={{ background: 'transparent', border: 'none', padding: '0.45rem 0.75rem 0.45rem 0.1rem', cursor: 'pointer', display: 'flex' }}>
             <Checkbox done={done} overdue={overdue} busy={busy === t.code} />
@@ -626,7 +670,9 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
       {note && <div style={{ fontSize: '0.78rem', color: note.ok ? '#86efac' : '#fcd34d', marginTop: '0.6rem' }}>{note.text}</div>}
       {!data.exportHint && exportRow}
       <div style={{ fontSize: '0.74rem', color: MUTED, marginTop: '0.75rem', lineHeight: 1.45 }}>
-        Tap the box when a task is done.{anyEquipment ? (data.itemChecks ? ' For ECMOs, carts and liver set up, open the list and check each item — the task completes when they’re all checked.' : ' Tap a task’s name to see and edit its equipment.') : ''}
+        {anyEquipment && data.itemChecks
+          ? <>Square box: tap when the task is done. Circle: tap to open the list and check each item — it turns green when they’re all checked. Pencil: edit a date, tag or note.</>
+          : <>Tap the box when a task is done.{anyEquipment ? ' Tap a task’s name to see and edit its equipment.' : ''}</>}
       </div>
     </div>
   )

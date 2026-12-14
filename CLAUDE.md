@@ -94,7 +94,9 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
   equipment_items.sort_order = manual order within the dropdown. ECMO (byLocation) shows CTICU / PICU headings, ordered
   by each location's first item; Carts and Liver are one flat list in sort_order. New items go to the end. Equipment tasks show no item-count line.
   Per-item checks (once equipment_checks exists; until then one box per task): each item has its own checkbox with
-  "✓ Name · time"; the task box shows progress (2/6 amber → green check) and tapping it opens the list. Checking the
+  "✓ Name · time"; a list task shows a progress RING (circle, never a square — squares are checkboxes): "2/6" amber
+  arc → solid green check; the whole row opens the list, with a guide line ("Tap to check each cart" / "3 carts left").
+  Item rows: tap anywhere to check; the pencil (own 44px button) edits. Checking the
   last item auto-logs the task (note 'All items checked', logged to that person); unchecking any item removes that
   automatic log. Only the person who checked an item can uncheck it. "checked the carts" in chat checks every item;
   undo / uncheck of that log clears the item checks it made. Excel export gets an "Equipment checks" tab.
