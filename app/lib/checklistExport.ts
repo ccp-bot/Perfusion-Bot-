@@ -6,7 +6,7 @@
 import ExcelJS from 'exceljs'
 import {
   tasksDb, hasServiceKey, setupCheck, TaskSetupError, loadGroupState, localDate, localTime, addDays, diffDays, noDateMeansExpired,
-  weekday, isValidDate, occurrencesBetween, firstFullWeekStart, equipmentOrder, type Task, type Equipment,
+  weekday, isValidDate, occurrencesBetween, firstFullWeekStart, equipmentOrder, type Task, type Equipment, INVENTORY, isInventory,
 } from './dailyTasks'
 
 export interface CompletionRow {
@@ -179,6 +179,9 @@ export async function buildChecklistWorkbook(input: ExportInput): Promise<Buffer
   ws.getColumn(5 + daily.length).width = 34
   ws.getColumn(6 + daily.length).width = 40
 
+  // Inventory gets its own area ("Inventory · Storage room") so it never mixes into CTICU / PICU equipment
+  const area = (e: Equipment) => isInventory(e.category) ? (e.location && e.location !== INVENTORY ? `${INVENTORY} · ${e.location}` : INVENTORY) : e.location
+
   // ── 2. Expiration dates ──
   const ex = wb.addWorksheet('Expiration dates', { views: [{ state: 'frozen', ySplit: 3 }] })
   font(ex.addRow([`Soonest first. Items with no expiration date are at the bottom as Needs check. As of ${made}.`]))
@@ -186,27 +189,27 @@ export async function buildChecklistWorkbook(input: ExportInput): Promise<Buffer
   headerRow(ex, ['Area', 'Item', 'Tag', 'Expires', 'Days left', 'Status'])
   const rated = equipment.map(e => ({ e, ...equipStatus(e, today) })).filter(x => x.status !== 'No expiration')
   const sortKey = (x: { status: string; daysLeft: number | null }) => x.daysLeft ?? (x.status === 'Expired' ? -99999 : 99999)
-  rated.sort((a, b) => sortKey(a) - sortKey(b) || a.e.location.localeCompare(b.e.location) || a.e.item.localeCompare(b.e.item, undefined, { numeric: true }))
+  rated.sort((a, b) => sortKey(a) - sortKey(b) || area(a.e).localeCompare(area(b.e)) || a.e.item.localeCompare(b.e.item, undefined, { numeric: true }))
   for (const x of rated) {
-    const row = ex.addRow([x.e.location, x.e.item, x.e.tag || '', isValidDate(x.e.expiration_date) ? xlDate(x.e.expiration_date) : '', x.daysLeft ?? '', x.status])
+    const row = ex.addRow([area(x.e), x.e.item, x.e.tag || '', isValidDate(x.e.expiration_date) ? xlDate(x.e.expiration_date) : '', x.daysLeft ?? '', x.status])
     font(row)
     row.getCell(4).numFmt = 'm/d/yyyy'
     const f = statusFill(x.status)
     if (f) row.eachCell({ includeEmpty: true }, c => fill(c, f))
   }
-  ;[14, 24, 12, 12, 10, 15].forEach((w, i) => { ex.getColumn(i + 1).width = w })
+  ;[20, 24, 12, 12, 10, 15].forEach((w, i) => { ex.getColumn(i + 1).width = w })
 
   // ── 3. Equipment (by area) ──
   const eqs = wb.addWorksheet('Equipment')
   eqs.getColumn(1).width = 3
   ;[24, 12, 12, 10, 15, 40].forEach((w, i) => { eqs.getColumn(i + 2).width = w })
-  const areas = Array.from(new Set(equipment.map(e => e.location))).sort((a, b) => a.localeCompare(b))
+  const areas = Array.from(new Set(equipment.map(area))).sort((a, b) => (a.startsWith(INVENTORY) ? 1 : 0) - (b.startsWith(INVENTORY) ? 1 : 0) || a.localeCompare(b)) // inventory last
   eqs.addRow([])
-  for (const area of areas) {
-    const title = eqs.addRow([null, area])
+  for (const name of areas) {
+    const title = eqs.addRow([null, name])
     title.getCell(2).font = { name: 'Calibri', size: 12, bold: true }
     headerRow(eqs, [null, 'Item', 'Tag', 'Expires', 'Days left', 'Status', 'Notes'])
-    const items = equipment.filter(e => e.location === area).sort(equipmentOrder)
+    const items = equipment.filter(e => area(e) === name).sort(equipmentOrder)
     for (const e of items) {
       const st = equipStatus(e, today)
       const row = eqs.addRow([null, e.item, e.tag || '', isValidDate(e.expiration_date) ? xlDate(e.expiration_date) : '', st.daysLeft ?? '', st.status, e.notes || ''])

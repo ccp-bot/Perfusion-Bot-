@@ -12,7 +12,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import {
   DEPT_TZ, localDate, localTime, addDays, zonedToUtc, normalizeCode, shortDay,
-  getTodayList, getChecklist, loadGroupState, markTasksDone, updateEquipment, undoLastCompletion, resolveName, canManageEquipment,
+  getTodayList, getChecklist, loadGroupState, markTasksDone, updateEquipment, undoLastCompletion, resolveName, canManageEquipment, INVENTORY,
   formatEquipment, taskStatus, TaskSetupError, NOT_SET_UP, type GroupState, type EquipmentChange, type CardData,
 } from './dailyTasks'
 
@@ -22,7 +22,7 @@ export const TASK_MARKER = '⁣' // invisible separator — tags task-assistant 
 const CODE_RE = /\b[DWQ]\s?-?\s?0?\d{1,2}\b/i
 const DONE_RE = /\b(done|did|finished|complete|completed|took out|taken out|emptied|cleaned|ran|checked|built|sent( out)?|updated|stocked|restocked|handled|took care of|mark(ed)?|log(ged)?)\b/i
 const TASK_WORD_RE = /\b(7\s?(am|a\.m\.)|seven am|update|back-?up|stock|ecmos?|carts?|circuits?|qcs?|quality controls?|database|trash|garbage|pumps?|liver|neck cannula|bypass bag)\b/i
-const EQUIP_RE = /\b(expir\w*|exp|tags?|swap\w*|replaced|replacement|equipment (list|check)|lot number)\b/i
+const EQUIP_RE = /\b(expir\w*|exp|tags?|swap\w*|replaced|replacement|equipment (list|check)|lot number|inventory)\b/i
 const LIST_RE = /\b(to-?do|task list|checklist|due today|what'?s due|overdue|what'?s left|daily tasks|today'?s (list|tasks))\b/i
 const EXPORT_RE = /\b(export|download|excel|spreadsheet|xlsx)\b/i
 const EXPORT_WHAT_RE = /\b(checklist|daily log|log|tasks?|equipment|expirations?|list|sheet|workbook)\b/i
@@ -166,8 +166,9 @@ function buildSystem(state: GroupState, today: string, now: Date, userName: stri
   const eqLines = state.equipment
     .map((e, i) => `E${i + 1} · ${e.category ? `[${e.category}] ` : ''}${e.location} · ${e.item} · tag ${e.tag || '—'} · exp ${e.expiration_date || '—'}`)
     .join('\n')
-  const groupLines = state.tasks.filter(t => t.equipment_category)
-    .map(t => `${t.equipment_category} — the equipment checked during "${t.name}"`).join('\n')
+  const groupLines = [...state.tasks.filter(t => t.equipment_category)
+    .map(t => `${t.equipment_category} — the equipment checked during "${t.name}"`),
+    `${INVENTORY} — things tracked only for their expiration date (supplies, stock, spare cannulas/packs in storage); not part of any daily check`].join('\n')
   const weekdayName = new Intl.DateTimeFormat('en-US', { timeZone: DEPT_TZ, weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }).format(now)
 
   return `You are COR's daily task assistant for a cardiovascular perfusion department. Today is ${weekdayName}, ${localTime(now)} (${today}, ${DEPT_TZ}). Yesterday was ${addDays(today, -1)}.
@@ -179,6 +180,7 @@ Call not_task_related for anything else — clinical questions, case narratives,
 
 - mark_tasks_done only when the user clearly says a task below was completed ("D-03 done", "checked the carts", "Anderson did the trash", "stock is done"). Use only codes from the list. If they say someone else did it, put that name in done_by. If they give a time or day other than now ("at 7", "yesterday"), set completed_at_local.
 - update_equipment when the user reports a new tag, a new expiration date, or a swap, or pastes an equipment list. Match an existing item by its ref when they mean an item already on the list; leave ref out only for a genuinely new item. Include only the fields they gave.
+- New items that aren't part of a daily check (inventory, supplies, stock, "add X to the expiration list") go under category ${INVENTORY}. If they say where it's kept, that's the location; otherwise use location "${INVENTORY}".
 - If two items or tasks could match, call ask_clarifying_question instead of guessing.
 - get_todays_list for requests to see what's due, left, overdue, or expiring. show_equipment to look up tags or expirations. undo_last when they say the last log was a mistake.
 
@@ -252,7 +254,7 @@ export async function handleTaskMessage(input: TaskMessageInput): Promise<TaskRe
       model: 'claude-sonnet-4-6',
       max_tokens: 4096,
       system: buildSystem(state, today, now, userName, userEmail || '', recentText(messages)),
-      tools: buildTools(codes.length ? codes : ['NONE'], Array.from(new Set(state.tasks.map(t => t.equipment_category).filter(Boolean) as string[]))),
+      tools: buildTools(codes.length ? codes : ['NONE'], Array.from(new Set([...state.tasks.map(t => t.equipment_category).filter(Boolean) as string[], INVENTORY]))),
       tool_choice: { type: 'any' },
       messages: [{ role: 'user', content: message }],
     })

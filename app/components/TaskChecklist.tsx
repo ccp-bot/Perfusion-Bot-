@@ -14,7 +14,11 @@ export interface CardEquipItem {
   daysLeft: number | null; expiredNoDate?: boolean; noExpiry?: boolean
   checked?: { by: string; time: string; mine: boolean } | null // checked today
 }
-export interface CardEquipGroup { category: string; noun: string; plural: string; showTag: boolean; location: string; byLocation?: boolean; items: CardEquipItem[] }
+export interface CardEquipGroup {
+  category: string; noun: string; plural: string; showTag: boolean; location: string; byLocation?: boolean
+  checkable?: boolean // false for Inventory: expiration tracking only, no daily checkbox
+  items: CardEquipItem[]
+}
 export interface CardTask {
   code: string
   name: string
@@ -40,6 +44,7 @@ export interface CardData {
   exportHint?: boolean
   canManage?: boolean // owner/admin: may add and remove equipment
   itemChecks?: boolean // each equipment item has its own checkbox (equipment_checks table is there)
+  inventory?: CardEquipGroup // things that expire but aren't checked daily
 }
 
 const GREEN = '#22c55e'
@@ -165,6 +170,15 @@ function Chevron({ open }: { open: boolean }) {
     </svg>
   )
 }
+/** Small box icon for the Inventory row (sits where a checkbox would). */
+function BoxIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3.5 7.5 12 3l8.5 4.5v9L12 21l-8.5-4.5z" /><path d="M3.5 7.5 12 12l8.5-4.5" /><path d="M12 12v9" />
+    </svg>
+  )
+}
+
 function Pencil() {
   return (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#64748b" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
@@ -396,9 +410,10 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
           : <label style={{ display: 'block', marginBottom: '0.5rem' }}>
               <span style={{ display: 'block', fontSize: '0.72rem', color: MUTED, marginBottom: '0.2rem' }}>New {g.noun}</span>
               <input autoFocus value={form.item} onChange={e => setForm({ ...form, item: e.target.value })} style={inputStyle}
-                placeholder={g.category.toLowerCase() === 'ecmo' ? 'e.g. ECMO 3/8" Vital Flow' : g.category.toLowerCase() === 'cart' ? 'e.g. Cart #4' : 'Name'} />
+                placeholder={g.category.toLowerCase() === 'ecmo' ? 'e.g. ECMO 3/8" Vital Flow' : g.category.toLowerCase() === 'cart' ? 'e.g. Cart #4' : g.category.toLowerCase() === 'inventory' ? 'e.g. Cardioplegia sets' : 'Name'} />
               <span style={{ display: 'block', fontSize: '0.72rem', color: MUTED, margin: '0.5rem 0 0.2rem' }}>Where (optional)</span>
-              <input value={form.where} onChange={e => setForm({ ...form, where: e.target.value })} style={inputStyle} placeholder="e.g. CTICU, PICU, OR carts" />
+              <input value={form.where} onChange={e => setForm({ ...form, where: e.target.value })} style={inputStyle}
+                placeholder={g.category.toLowerCase() === 'inventory' ? 'e.g. Perfusion storage, OR 43' : 'e.g. CTICU, PICU, OR carts'} />
             </label>}
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
           {g.showTag && (
@@ -420,7 +435,8 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
         </label>
         <label style={{ display: 'block', marginTop: '0.5rem' }}>
           <span style={{ display: 'block', fontSize: '0.72rem', color: MUTED, marginBottom: '0.2rem' }}>Note (optional)</span>
-          <input value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} style={inputStyle} placeholder="e.g. Expiration is for cannulas" />
+          <input value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} style={inputStyle}
+            placeholder={g.checkable === false ? 'e.g. 4 boxes, lot 12345' : 'e.g. Expiration is for cannulas'} />
         </label>
         <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.6rem', flexWrap: 'wrap' }}>
           <button onClick={() => saveEquipment(g, it)} disabled={saving} style={{ ...btn('primary'), opacity: saving ? 0.6 : 1 }}>{saving ? 'Saving…' : 'Save'}</button>
@@ -439,7 +455,7 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
   const equipmentPanel = (g: CardEquipGroup) => (
     <div style={{ margin: '0 0 0.7rem 0.5rem', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 12, padding: '0.15rem 0.75rem 0.5rem' }}>
       {g.items.length === 0 && editing !== `new:${g.category}` && (
-        <div style={{ fontSize: '0.82rem', color: MUTED, padding: '0.6rem 0' }}>No {g.plural} on the list yet.</div>
+        <div style={{ fontSize: '0.82rem', color: MUTED, padding: '0.6rem 0' }}>{g.checkable === false ? 'Nothing on the inventory list yet.' : `No ${g.plural} on the list yet.`}</div>
       )}
       {g.items.map((it, idx) => {
         const heading = g.byLocation && (idx === 0 || g.items[idx - 1].location !== it.location)
@@ -450,7 +466,7 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
         return (
           <div key={it.id}>{heading}
           <div style={{ display: 'flex', alignItems: 'center', borderBottom: LINE }}>
-            {data.itemChecks && (
+            {data.itemChecks && g.checkable !== false && (
               <button onClick={() => toggleItem(it)} disabled={busy === `item:${it.id}`} aria-pressed={!!it.checked} aria-label={`${it.checked ? 'Uncheck' : 'Check'} ${it.item}`}
                 style={{ background: 'transparent', border: 'none', padding: '0.5rem 0.6rem 0.5rem 0', cursor: 'pointer', display: 'flex', alignSelf: 'stretch', alignItems: 'center' }}>
                 <Checkbox done={!!it.checked} overdue={false} busy={busy === `item:${it.id}`} />
@@ -581,6 +597,31 @@ export default function TaskChecklist({ groupId, userId, userEmail, userName, in
           </div>
         )
       })}
+
+      {/* Inventory: things that expire but aren't part of a daily check */}
+      {data.inventory && (data.inventory.items.length > 0 || data.canManage) && (() => {
+        const inv = data.inventory!
+        const isOpen = open.has('inventory')
+        return (
+          <>
+            <SectionLabel>Inventory</SectionLabel>
+            <div style={{ borderBottom: LINE }}>
+              <button onClick={() => toggleOpen('inventory')} aria-expanded={isOpen} style={{
+                display: 'flex', alignItems: 'center', gap: '0.75rem', width: '100%', minHeight: 48, padding: '0.45rem 0.1rem',
+                background: 'transparent', border: 'none', textAlign: 'left', cursor: 'pointer', color: 'inherit', font: 'inherit',
+              }}>
+                <span style={{ width: 26, display: 'flex', justifyContent: 'center', flexShrink: 0 }}><BoxIcon /></span>
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  All inventory
+                  <span style={{ display: 'block', fontSize: '0.74rem', color: MUTED, marginTop: '0.12rem' }}>Expiration dates only · not checked daily</span>
+                </span>
+                <Chevron open={isOpen} />
+              </button>
+              {isOpen && equipmentPanel(inv)}
+            </div>
+          </>
+        )
+      })()}
 
       {note && <div style={{ fontSize: '0.78rem', color: note.ok ? '#86efac' : '#fcd34d', marginTop: '0.6rem' }}>{note.text}</div>}
       {!data.exportHint && exportRow}

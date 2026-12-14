@@ -98,6 +98,10 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
   last item auto-logs the task (note 'All items checked', logged to that person); unchecking any item removes that
   automatic log. Only the person who checked an item can uncheck it. "checked the carts" in chat checks every item;
   undo / uncheck of that log clears the item checks it made. Excel export gets an "Equipment checks" tab.
+  Inventory: equipment_items with category 'Inventory' — things that expire but aren't checked daily. Own collapsible
+  "Inventory" section on the card (soonest expiration first, no checkboxes; Where = storage location), shows in
+  Expiring in 30 days, chat can add/look up ("add 4 cardioplegia sets to inventory, exp 1/5/27"), and the Excel export
+  lists it as its own area ("Inventory · Perfusion storage", last). No SQL needed — category is free text.
   Only owners/admins (group_members.role, or the platform owner) can ADD or REMOVE equipment — enforced on the server
   (canManageEquipment) for the card, the API and chat; everyone can edit dates, tags and notes. COR is the master; the Excel sheet is import/export only.
   Excel export: card buttons (This month / Last month) or "export checklist" in chat → GET /api/daily-tasks/export

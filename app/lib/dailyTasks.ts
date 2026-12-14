@@ -643,7 +643,7 @@ export async function updateEquipment(groupId: string, changes: EquipmentChange[
 export function formatEquipment(equipment: Equipment[], search?: string | null, today = localDate(new Date())): string {
   const words = norm(search).split(' ').filter(Boolean)
   const rows = equipment
-    .filter(e => !words.length || words.every(w => norm(`${e.location} ${e.item} ${e.tag || ''}`).includes(w)))
+    .filter(e => !words.length || words.every(w => norm(`${e.category || ''} ${e.location} ${e.item} ${e.tag || ''}`).includes(w)))
     .sort((a, b) => a.location.localeCompare(b.location) || a.item.localeCompare(b.item))
   if (!equipment.length) return 'The equipment list is empty. Paste your equipment check (location, item, tag, expiration) and I\'ll load it.'
   if (!rows.length) return `Nothing on the equipment list matches "${search}".`
@@ -701,18 +701,25 @@ export interface CardEquipGroup {
   showTag: boolean                  // carts have tags; circuits don't
   location: string                  // location saved on new items ('ECMO', 'Carts', 'Liver set up')
   byLocation: boolean               // show CTICU / PICU headings in the dropdown
+  checkable: boolean                // items get a daily checkbox (false for Inventory — expiration tracking only)
   items: CardEquipItem[]
 }
 
+/** Inventory: things that expire but aren't part of any daily check. Same master list (equipment_items), category 'Inventory'. */
+export const INVENTORY = 'Inventory'
+export function isInventory(category: string | null | undefined): boolean { return (category || '').toLowerCase() === 'inventory' }
+
 // How each equipment group is worded in the dropdown. Unknown groups get generic wording.
 // byLocation: the dropdown shows CTICU / PICU headings; otherwise one list in sort_order
-const EQUIP_KINDS: Record<string, { noun: string; plural: string; showTag: boolean; location: string; byLocation: boolean }> = { // no-date rule: noDateMeansExpired()
-  ecmo:  { noun: 'circuit', plural: 'circuits', showTag: false, location: 'ECMO',         byLocation: true },
-  cart:  { noun: 'cart',    plural: 'carts',    showTag: true,  location: 'Carts',        byLocation: false },
-  liver: { noun: 'item',    plural: 'items',    showTag: false, location: 'Liver set up', byLocation: false },
+type EquipKind = { noun: string; plural: string; showTag: boolean; location: string; byLocation: boolean; checkable: boolean; bySoonest?: boolean }
+const EQUIP_KINDS: Record<string, EquipKind> = { // no-date rule: noDateMeansExpired()
+  ecmo:      { noun: 'circuit', plural: 'circuits', showTag: false, location: 'ECMO',         byLocation: true,  checkable: true },
+  cart:      { noun: 'cart',    plural: 'carts',    showTag: true,  location: 'Carts',        byLocation: false, checkable: true },
+  liver:     { noun: 'item',    plural: 'items',    showTag: false, location: 'Liver set up', byLocation: false, checkable: true },
+  inventory: { noun: 'item',    plural: 'items',    showTag: false, location: INVENTORY,      byLocation: false, checkable: false, bySoonest: true },
 }
-export function equipKind(category: string) {
-  return EQUIP_KINDS[category.toLowerCase()] || { noun: 'item', plural: 'items', showTag: true, location: category, byLocation: false }
+export function equipKind(category: string): EquipKind {
+  return EQUIP_KINDS[category.toLowerCase()] || { noun: 'item', plural: 'items', showTag: true, location: category, byLocation: false, checkable: true }
 }
 
 export function buildEquipGroup(category: string, equipment: Equipment[], today: string, checks: ItemCheck[] = [], myEmail?: string | null): CardEquipGroup {
@@ -725,7 +732,11 @@ export function buildEquipGroup(category: string, equipment: Equipment[], today:
   const locRank: Record<string, number> = {}
   for (const e of inGroup) locRank[e.location] = Math.min(locRank[e.location] ?? 1e9, ord(e))
   const byName = (a: Equipment, b: Equipment) => a.item.localeCompare(b.item, undefined, { numeric: true })
-  const sorted = [...inGroup].sort((a, b) => kind.byLocation
+  // Inventory: soonest expiration first; no date, then "doesn't expire", at the bottom
+  const soon = (e: Equipment) => expDate(e) ? diffDays(expDate(e)!, today) : e.does_not_expire ? 1e9 : 1e8
+  const sorted = [...inGroup].sort((a, b) => kind.bySoonest
+    ? soon(a) - soon(b) || byName(a, b)
+    : kind.byLocation
     ? (locRank[a.location] - locRank[b.location]) || a.location.localeCompare(b.location) || ord(a) - ord(b) || byName(a, b)
     : ord(a) - ord(b) || a.location.localeCompare(b.location) || byName(a, b))
   const items = sorted.map(e => ({
@@ -741,7 +752,8 @@ export function buildEquipGroup(category: string, equipment: Equipment[], today:
         mine: !!me && (checkOf.get(e.id)!.logged_by_email || '').toLowerCase() === me,
       } : null,
     }))
-  return { category, ...kind, showTag: kind.showTag || items.some(i => !!i.tag), items }
+  const { bySoonest: _s, ...shown } = kind
+  return { category, ...shown, showTag: kind.showTag || items.some(i => !!i.tag), items }
 }
 export interface CardData {
   today: string
@@ -756,6 +768,7 @@ export interface CardData {
   exportHint?: boolean              // they asked to export → card shows the Excel buttons up top
   canManage: boolean                // owner/admin → may add and remove equipment (everyone may edit)
   itemChecks: boolean               // equipment_checks table exists → each item has its own checkbox
+  inventory: CardEquipGroup         // things that expire but aren't checked daily (own section on the card)
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -806,6 +819,7 @@ export function buildCardData(list: TodayList, todayLogs: { task_id: string; log
     setUp,
     canManage,
     itemChecks,
+    inventory: buildEquipGroup(INVENTORY, equipment, today),
   }
 }
 function cap(s: string): string { return s.charAt(0).toUpperCase() + s.slice(1) }
