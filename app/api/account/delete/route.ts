@@ -9,11 +9,18 @@ const admin = createClient(
   { auth: { autoRefreshToken: false, persistSession: false } }
 )
 
-// POST /api/account/delete — permanently delete a user's account and personal data
+// POST /api/account/delete — permanently delete the signed-in user's own account and personal data.
+// The account to delete comes from the caller's session token (Authorization: Bearer <access token>),
+// never from the request body, so nobody can delete someone else's account by sending their id.
 export async function POST(req: NextRequest) {
-  const { userId, email } = await req.json()
+  const token = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim()
+  if (!token) return NextResponse.json({ error: 'Please sign in again, then try deleting your account.' }, { status: 401 })
 
-  if (!userId) return NextResponse.json({ error: 'Missing userId' }, { status: 400 })
+  const { data: { user }, error: authErr } = await admin.auth.getUser(token)
+  if (authErr || !user) return NextResponse.json({ error: 'Your session has expired. Please sign in again, then try deleting your account.' }, { status: 401 })
+
+  const userId = user.id
+  const email = user.email
 
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
     return NextResponse.json(

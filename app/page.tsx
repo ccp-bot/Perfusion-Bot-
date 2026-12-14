@@ -2324,10 +2324,13 @@ export default function Home() {
     if (!user) return
     setDeletingAccount(true)
     try {
+      // The server deletes whoever this session belongs to, so send the session token.
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session?.access_token) { alert('Please sign in again, then try deleting your account.'); setDeletingAccount(false); return }
       const res = await fetch('/api/account/delete', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: user.id, email: user.email })
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({})
       })
       const data = await res.json()
       if (!res.ok) { alert(data.error || 'Could not delete account.'); setDeletingAccount(false); return }
