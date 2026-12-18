@@ -32,7 +32,7 @@ Fill in the department's devices (model names and catalog numbers help the scout
 | Heart-lung machine (Quantum Perfusion System) | Spectrum Medical | Quantum — confirm console model | CPB (UCD) |
 | Quantum Workstation | Spectrum Medical | Quantum Workstation | CPB (UCD) |
 | Centrifugal pump + disposable | Spectrum Medical | Quantum — confirm pump head / disposable catalog # | CPB (UCD) |
-| "QV2" | Spectrum Medical | Confirm exact name (Quantum Ventilation / Diagnostic module?) | CPB (UCD) |
+| QV2 (Quantum Ventilation module) | Spectrum Medical | Quantum Ventilation module | CPB (UCD) |
 | VitalFlow ECMO console + pump | Medtronic (ex-MC3, FDA K250199 console) | VitalFlow — confirm console / pump catalog # | ECMO (UCD) |
 | Cardiohelp ECMO system | Getinge (Maquet) | Cardiohelp-i + HLS Set Advanced | ECMO (UCD) |
 
