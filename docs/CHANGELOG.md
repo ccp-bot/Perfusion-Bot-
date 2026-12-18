@@ -3,6 +3,8 @@
 What shipped, newest first. The weekly brief adds a section each week from the commits on `main`.
 
 ## Week of Dec 14, 2026
+- Answer check (Safety check 1): numbers from documents must be quoted word-for-word and are double-checked against
+  the quote's labels; unclear answers are withheld and auto-reported; the source lines show under each answer
 - "What do I need to do today" always shows the checklist (more phrasings, WhatsApp mode, group not loaded yet)
 - Clear retry message instead of a blank or "No response" answer; Anthropic call timeout + one retry
 - Wider document search (60 semantic / 100 keyword candidates before the hospital filter)

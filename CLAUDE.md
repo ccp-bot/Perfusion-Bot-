@@ -132,6 +132,12 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
   whatsappMode; if the chat's group isn't loaded yet (or the owner is viewing a hospital without a checklist),
   resolveTaskGroup picks the person's only department that has one; card.groupId tells the card which group to act on.
   The task branch has a 30 s cap; failures/timeouts answer "I couldn't load today's checklist" instead of a RAG answer.
+- Answer check (app/lib/answerCheck.ts, end of app/api/chat/route.ts): when an answer gives numbers from the knowledge
+  base, the model must add QUOTE: lines copied word-for-word from the retrieved chunks. Code removes them, checks each
+  quote is really in a chunk and every number is in a quote; then a second Claude call checks each value sits under the
+  same label in the quote. Fail → answer withheld (blockedMessage), quotes shown, Report filed as "COR safety check".
+  The response carries sourceQuotes / answerCheck (verified | blocked | unchecked | not_needed); page.tsx shows the
+  quotes under the answer. Verifier error → answer shown with "Not double-checked".
 - Chat reliability: Anthropic client timeout 100 s + 1 retry (Vercel kills functions at 300 s); a failed or empty
   answer returns "COR couldn't finish that answer just now. Please send your question again." (never a blank bubble
   or "No response"). Retrieval asks match_documents for 60 matches and the keyword pass for 100 rows, because both

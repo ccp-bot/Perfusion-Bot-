@@ -4,6 +4,7 @@ import OpenAI from 'openai'
 import Anthropic from '@anthropic-ai/sdk'
 import { handleTaskMessage } from '../../lib/taskAssistant'
 import { isTodayListRequest } from '../../lib/todoIntent'
+import { checkAnswer, blockedMessage, type CheckSource } from '../../lib/answerCheck'
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -306,6 +307,7 @@ ${chatText ? `TEAM WHATSAPP GROUP CHAT:\n${chatText}` : 'No WhatsApp chat has be
   const retrievalQuery = [...priorUserMsgs, message].filter(Boolean).join('\n').slice(0, 2000)
   let institutionalContext = ''
   let usedDocs: string[] = [] // exact document names COR retrieved from, for click-to-open
+  let retrievedSources: CheckSource[] = [] // the exact chunks COR was shown — the answer check verifies quotes against these
   try {
     const embeddingResponse = await openai.embeddings.create({
       model: 'text-embedding-3-small',
@@ -401,6 +403,10 @@ ${chatText ? `TEAM WHATSAPP GROUP CHAT:\n${chatText}` : 'No WhatsApp chat has be
         return `[From document: ${name}]\n${d.content}`
       }).join('\n\n')
       usedDocs = Array.from(new Set(finalDocs.map((d: any) => d.source_file).filter((n: any) => n && n !== 'Manual Entry' && n !== '__folder__')))
+      retrievedSources = finalDocs.map((d: any) => ({
+        name: d.source_file && d.source_file !== 'Manual Entry' && d.source_file !== '__folder__' ? d.source_file : 'Saved note/entry',
+        content: d.content || '',
+      }))
     }
   } catch (e) { console.error('[retrieval]', e) /* institutional search failure shouldn't block chat */ }
 
@@ -462,6 +468,7 @@ Apply these SILENTLY and naturally — just give the corrected answer as if it w
   const institutionalSection = institutionalContext
     ? `\n\nKNOWLEDGE BASE — documents saved in this account's knowledge base. Each chunk is prefixed with "[From document: NAME]" telling you which document it came from. When relevant, base your answer on it and add general best-practice guidance to supplement.
 CRITICAL — ATTRIBUTION: You MUST attribute information to the SPECIFIC document it came from, by its name (e.g. "Per the [document name] in your knowledge base…").
+- When a value comes from a chart or protocol for a specific setting (ECMO vs CPB, pediatric vs adult, a specific surgeon or device), say so in the answer (e.g. "per the 2-site ECMO cannulation chart…").
 - Do NOT call a document "your institution's protocol" or "your saved protocol" unless the document's name clearly belongs to THIS user's institution. Many saved documents are general reference material or manuals from OTHER hospitals — never present those as this user's own institutional protocol.
 - If a document is clearly from another institution or is generic reference material, say so plainly (e.g. "A reference document in your knowledge base, the [name], states…"). Do not imply it is this user's protocol.
 - If you are unsure whether a document is this institution's own, describe it neutrally as "a document in your knowledge base" and name it — do not guess ownership.
@@ -519,7 +526,15 @@ When answering — ALWAYS in this order:
 1. CHECK THE KNOWLEDGE BASE AND THE USER'S NOTES FIRST. If anything above is relevant, lead with it and attribute it to the SPECIFIC document by name (e.g. "Per the [document name] in your knowledge base:" or "From Dr. Catrip's saved preferences:"). Follow the ATTRIBUTION rules above — do NOT call a document "your institution's protocol" unless it clearly is one; some saved documents are reference material from other hospitals.
 2. THEN supplement with general/outside knowledge only if it genuinely adds value, and clearly mark it as such (e.g. "To supplement (general practice):").
 3. If there is NO relevant institutional knowledge above for this question, say so plainly (e.g. "I don't have an institutional protocol saved for this — here's general guidance:") and then answer from your expertise.
-- Be honest about sources: NEVER say information came from institutional records if it did not, and NEVER claim you lack a protocol when relevant institutional knowledge IS provided above. If a protocol is shown above, you HAVE it — use it.
+- Be honest about sources: NEVER say information came from institutional records if it did not, and NEVER claim you lack a protocol when relevant institutional knowledge IS provided above. If a protocol is shown above, you HAVE it — use it, unless its text is unclear for this question (then follow the SOURCE QUOTES rule below).
+
+SOURCE QUOTES — REQUIRED whenever you give a number taken from the knowledge base above (a cannula size, dose, flow, pressure, temperature, time, range, connector size, or any other value):
+- Just before the SOURCES line, add one line per supporting passage, exactly in this form: QUOTE: <text copied word-for-word from the document>
+- Copy the text EXACTLY as it appears in the document. Do not reword, reorder, fix typos or add labels. Keep each quote to the shortest passage that shows the value AND what it belongs to (site, arterial/venous, weight/BSA range, drug, device). Use "..." only to skip words inside one passage.
+- Every number you state from a document must appear in one of your QUOTE lines.
+- If the document text does not clearly tie the value to what the user asked — column labels missing or repeated, values that could line up with more than one label, a table that reads as one run of words — DO NOT give a value. Say the document is unclear on this point, quote the raw text, and tell them to check the original document.
+- Numbers from general knowledge go only under "To supplement (general practice):" and need no QUOTE.
+- QUOTE lines are the one exception to the formatting rules above. The app removes them, checks them against the document, and shows them under your answer.
 - Be direct and clinical. Say what needs to be said, nothing more.
 - When guidelines differ between institutions or societies, note it briefly
 - Always prioritize patient safety
@@ -605,5 +620,34 @@ Only use these tags when the user is clearly reporting a real change, NOT when t
     answer = answer.replace(/\[(?:PROTOCOL|POLICY)_UPDATE:\s*.+?\]/, '').trim()
   }
 
-  return NextResponse.json({ answer, usedDocs })
+  // ── ANSWER CHECK (Safety check 1 — app/lib/answerCheck.ts) ──────────
+  // Numbers taken from the knowledge base must be backed by a word-for-word QUOTE from a retrieved document,
+  // and a second pass confirms each value sits under the same label in that quote. Otherwise the answer is
+  // withheld, the exact document text is shown instead, and a Report is filed for the COR team.
+  const checkSources: CheckSource[] = [
+    ...retrievedSources,
+    ...overrideRules.map(r => ({ name: 'Taught rule', content: r })),
+    ...(userNotesContext ? [{ name: 'Your notes', content: userNotesContext }] : []),
+  ]
+  const { body, check } = await checkAnswer({ anthropic, answerWithQuotes: answer, question: message, sources: checkSources, docNames: usedDocs })
+  answer = body || TRY_AGAIN
+  if (check.status === 'blocked') {
+    const withheld = answer
+    answer = blockedMessage(check, usedDocs)
+    console.warn('[answer check] blocked', { groupId, problems: check.problems })
+    try {
+      await admin.from('reports').insert({
+        user_id: userId || null,
+        user_email: `COR safety check${userEmail ? ` (asked by ${userEmail})` : ''}`,
+        group_id: groupId || null,
+        question: (message || '').slice(0, 4000),
+        cor_answer: `${withheld}\n\nQUOTES COR GAVE:\n${check.quotes.map(q => `- ${q.text} [${q.doc}]`).join('\n') || '(none found in the documents)'}`.slice(0, 8000),
+        whats_wrong: `Withheld automatically by the answer check: ${check.problems.join(' ')}`.slice(0, 4000),
+        suggested_answer: '',
+        status: 'open',
+      })
+    } catch (e) { console.error('[answer check] could not file report', e) }
+  }
+
+  return NextResponse.json({ answer, usedDocs, sourceQuotes: check.quotes, answerCheck: check.status, checkProblems: check.problems })
 }
