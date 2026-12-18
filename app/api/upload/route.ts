@@ -1,18 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
 import OpenAI from 'openai'
 import { randomUUID } from 'crypto'
+import { getCaller, getGroupRole, isManager, serverDb, unauthorized } from '../../lib/auth'
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
-// Service-role client for Storage writes (server-side only). Falls back to anon if not configured.
-const admin = process.env.SUPABASE_SERVICE_ROLE_KEY
-  ? createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY)
-  : supabase
+// Server-side writes use the service-role client. Who is calling comes from the verified session token
+// (app/lib/auth.ts), never from the userId / userEmail / userRole fields of the form.
+const supabase = serverDb
+const admin = serverDb
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! })
-const SUPER_OWNER = 'cliftonmarschel@gmail.com'
 
 // If a .txt looks like a WhatsApp "Export chat" file, reformat it into clean "date — Name: message"
 // lines (joining multi-line messages, dropping media/system noise) so COR can reason over it.
@@ -58,31 +53,43 @@ function chunkText(text: string, maxChars = 1500): string[] {
 
 // POST /api/upload — upload a file or manual entry to the knowledge base
 export async function POST(req: NextRequest) {
+  const caller = await getCaller(req)
+  if (!caller) return unauthorized()
+
   const formData = await req.formData()
   const file = formData.get('file') as File | null
   const manualContent = formData.get('content') as string | null
   const category = formData.get('category') as string
-  const userId = formData.get('userId') as string
-  const userEmail = formData.get('userEmail') as string
-  const groupId = formData.get('groupId') as string
-  const userRole = formData.get('userRole') as string
+  const groupId = (formData.get('groupId') as string) || ''
   const folder = formData.get('folder') as string
   const scope = formData.get('scope') as string
+  // Identity comes from the verified token. The service-key script caller has no user id.
+  const userId = caller.id || ''
+  const userEmail = caller.email
 
-  if (!category || !userId) {
-    return NextResponse.json({ error: 'Missing category or userId' }, { status: 400 })
+  if (!category) {
+    return NextResponse.json({ error: 'Missing category' }, { status: 400 })
   }
 
-  // GLOBAL scope = platform-wide reference (e.g. IFUs) visible to every hospital. Super-owner only.
-  const isGlobal = scope === 'global' && userEmail?.toLowerCase() === SUPER_OWNER
+  // GLOBAL scope = platform-wide reference (e.g. IFUs) visible to every hospital. Platform owner only.
+  const isGlobal = scope === 'global' && caller.isPlatformOwner
   if (scope === 'global' && !isGlobal) {
     return NextResponse.json({ error: 'Only the platform owner can add global knowledge' }, { status: 403 })
+  }
+  if (!isGlobal && !userId) {
+    return NextResponse.json({ error: 'Sign in as a user to add hospital or personal content' }, { status: 400 })
+  }
+
+  // A hospital upload needs the caller to belong to that hospital.
+  const role = await getGroupRole(caller, groupId)
+  if (!isGlobal && groupId && !role) {
+    return NextResponse.json({ error: 'You are not a member of that hospital' }, { status: 403 })
   }
 
   // Personal categories — any signed-in user can add their own.
   // Other categories (Protocol, Policy, etc.) are shared institutional content — owner/admin only.
   const personalCategories = ['Logbook', 'Case Notes', 'Notes']
-  if (!isGlobal && !personalCategories.includes(category) && userRole !== 'owner' && userRole !== 'admin') {
+  if (!isGlobal && !personalCategories.includes(category) && !isManager(role)) {
     return NextResponse.json({ error: 'Only owners and admins can upload content' }, { status: 403 })
   }
 

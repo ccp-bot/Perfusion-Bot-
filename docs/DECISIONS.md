@@ -52,6 +52,12 @@ Add new entries at the top of the right section: date — decision — why.
 
 ## Build, deploy and mobile
 
+- **API routes identify the caller from the session token, never from the request body** (Dec 18): the browser adds
+  `Authorization: Bearer <Supabase access token>` to every `/api/` call (`app/components/AuthFetch.tsx`), and routes call
+  `getCaller(req)` / `getGroupRole()` in `app/lib/auth.ts`. Scripts outside the app send either a user's access token
+  or the service-role key (acts as the platform owner — whoever holds it already has full database access).
+  Why: emails and roles in the body can be typed by anyone, and the repo is public.
+
 - **Push to `main` = production deploy** (Vercel auto-deploy). Work on branches.
 - **iOS and Android are Capacitor shells that load the live site**, so most updates need no store release.
   Rebuild Android only when the shell changes.

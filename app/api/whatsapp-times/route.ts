@@ -1,18 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
 import Anthropic from '@anthropic-ai/sdk'
+import { getCaller, serverDb as supabase } from '../../lib/auth'
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY! })
-const SUPER_OWNER = 'cliftonmarschel@gmail.com'
 
 // POST /api/whatsapp-times — pull IN/OUT times out of the owner's WhatsApp chat into structured rows.
 export async function POST(req: NextRequest) {
-  const { userId, groupId, userEmail } = await req.json()
-  if (userEmail?.toLowerCase() !== SUPER_OWNER) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
+  const caller = await getCaller(req)
+  if (!caller?.isPlatformOwner) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
+  const { groupId } = await req.json()
+  const userId = caller.id
   if (!groupId || !userId) return NextResponse.json({ error: 'Missing hospital or user' }, { status: 400 })
 
   const { data: tc } = await supabase.from('documents')

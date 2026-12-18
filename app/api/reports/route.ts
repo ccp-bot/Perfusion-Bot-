@@ -1,16 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
-
-const SUPER_OWNER_EMAIL = 'cliftonmarschel@gmail.com'
+import { getCaller, serverDb as supabase, unauthorized } from '../../lib/auth'
 
 // POST /api/reports — a user flags a wrong COR answer (goes to the platform owner)
 export async function POST(req: NextRequest) {
-  const { userId, userEmail, groupId, question, corAnswer, whatsWrong, suggestedAnswer } = await req.json()
+  // The reporter is whoever is signed in (verified token), not a userId / email sent in the body.
+  const caller = await getCaller(req)
+  if (!caller) return unauthorized()
+  const userId = caller.id
+  const userEmail = caller.email
+  const { groupId, question, corAnswer, whatsWrong, suggestedAnswer } = await req.json()
   if (!whatsWrong?.trim() && !suggestedAnswer?.trim()) {
     return NextResponse.json({ error: 'Tell us what was wrong (or the correct answer).' }, { status: 400 })
   }
@@ -28,11 +26,10 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({ success: true })
 }
 
-// GET /api/reports?email=...&status=open — owner-only list of reports
+// GET /api/reports?status=open — owner-only list of reports
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
-  const email = searchParams.get('email')
-  if (email?.toLowerCase() !== SUPER_OWNER_EMAIL) {
+  if (!(await getCaller(req))?.isPlatformOwner) {
     return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
   }
   const status = searchParams.get('status') || 'open'
@@ -48,10 +45,10 @@ export async function GET(req: NextRequest) {
 
 // PATCH /api/reports — owner resolves/dismisses a report
 export async function PATCH(req: NextRequest) {
-  const { id, status, email } = await req.json()
-  if (email?.toLowerCase() !== SUPER_OWNER_EMAIL) {
+  if (!(await getCaller(req))?.isPlatformOwner) {
     return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
   }
+  const { id, status } = await req.json()
   const { error } = await supabase.from('reports').update({ status }).eq('id', id)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ success: true })

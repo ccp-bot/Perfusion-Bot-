@@ -1,12 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
-
-const SUPER_OWNER = 'cliftonmarschel@gmail.com'
+import { getCaller, getGroupRole, isManager, serverDb as supabase, unauthorized } from '../../lib/auth'
 
 // Count distinct real documents (by source_file) for a filter, ignoring folder markers / unnamed rows.
 async function distinctFiles(builder: any): Promise<number> {
@@ -23,18 +16,23 @@ async function countRows(builder: any): Promise<number> {
   return count || 0
 }
 
-// GET /api/control-center?email=&groupId=&userId=
+// GET /api/control-center?groupId=&userId=
 // Returns the live "brain" counts for a hospital (company) and, if userId is given, that person too.
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
-  const email = searchParams.get('email')
-  const role = searchParams.get('role')
   const groupId = searchParams.get('groupId')
   const userId = searchParams.get('userId')
-
-  const allowed = (email && email.toLowerCase() === SUPER_OWNER) || role === 'owner' || role === 'admin'
-  if (!allowed) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
   if (!groupId) return NextResponse.json({ error: 'Missing groupId' }, { status: 400 })
+
+  // Owner/admin of THIS hospital (or the platform owner), from the verified session token.
+  const caller = await getCaller(req)
+  if (!caller) return unauthorized()
+  if (!isManager(await getGroupRole(caller, groupId))) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
+  // userId (the person's own counts) must be a member of this hospital.
+  if (userId && userId !== caller.id) {
+    const { data: m } = await supabase.from('group_members').select('id').eq('group_id', groupId).eq('user_id', userId).limit(1)
+    if (!m?.length) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
+  }
 
   const d = () => supabase.from('documents')
 

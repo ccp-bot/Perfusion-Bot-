@@ -161,6 +161,9 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
 - Google Play requires an Organization developer account for health/medical apps (needs a D-U-N-S number)
 
 ## Key Development Rules
+- API auth: never trust userId / email / role from the request. Use `getCaller(req)` and `getGroupRole(caller, groupId)`
+  from app/lib/auth.ts (verifies the Bearer session token; AuthFetch.tsx adds it to every /api/ fetch in the browser).
+  Scripts: `Authorization: Bearer <user access token>` or `Bearer <SUPABASE_SERVICE_ROLE_KEY>` (= platform owner)
 - Always provide COMPLETE file replacements, never partial edits
 - Import paths for lib/supabase.ts vary by file location — double check
 - File naming is case-sensitive on Vercel (e.g. Equipment.Icon.png not equipment.icon.png)

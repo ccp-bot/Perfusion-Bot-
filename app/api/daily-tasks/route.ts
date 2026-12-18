@@ -4,6 +4,7 @@ import {
   checkItem, uncheckItem,
   canManageEquipment, ADD_REMOVE_DENIED, TaskSetupError, type EquipmentChange,
 } from '../../lib/dailyTasks'
+import { getCaller, getGroupRole, unauthorized } from '../../lib/auth'
 
 // Daily Task Assistant — the same bot actions COR uses in chat, as plain API calls.
 // The tap-to-check card in chat (app/components/TaskChecklist.tsx) uses GET + complete/uncheck.
@@ -20,6 +21,15 @@ import {
 // POST /api/daily-tasks  { action: 'undo',      groupId, userEmail, taskCode? }
 // complete / uncheck / equipment / removeEquipment also return the refreshed { card }.
 
+// Who is acting comes from the verified session token (app/lib/auth.ts); the userId / userEmail the card sends
+// are ignored. The caller must belong to the group (or be the platform owner).
+async function member(req: NextRequest, groupId: string) {
+  const caller = await getCaller(req)
+  if (!caller) return { error: unauthorized() }
+  if (!(await getGroupRole(caller, groupId))) return { error: NextResponse.json({ error: 'Not a member of this group' }, { status: 403 }) }
+  return { userId: caller.id, userEmail: caller.email }
+}
+
 function fail(e: any) {
   if (e instanceof TaskSetupError) return NextResponse.json({ error: e.message }, { status: 503 })
   return NextResponse.json({ error: e?.message || 'Something went wrong' }, { status: 500 })
@@ -29,16 +39,21 @@ export async function GET(req: NextRequest) {
   const sp = new URL(req.url).searchParams
   const groupId = sp.get('groupId')
   if (!groupId) return NextResponse.json({ error: 'Missing groupId' }, { status: 400 })
+  const m = await member(req, groupId)
+  if ('error' in m) return m.error
   try {
-    const { card, text } = await getChecklist(groupId, { userId: sp.get('userId'), email: sp.get('userEmail') })
+    const { card, text } = await getChecklist(groupId, { userId: m.userId, email: m.userEmail })
     return NextResponse.json({ card, text })
   } catch (e) { return fail(e) }
 }
 
 export async function POST(req: NextRequest) {
   const body = await req.json()
-  const { action, groupId, userId, userEmail } = body
+  const { action, groupId } = body
   if (!groupId) return NextResponse.json({ error: 'Missing groupId' }, { status: 400 })
+  const m = await member(req, groupId)
+  if ('error' in m) return m.error
+  const { userId, userEmail } = m
   const who = { userId, email: userEmail }
   try {
     if (action === 'complete') {
