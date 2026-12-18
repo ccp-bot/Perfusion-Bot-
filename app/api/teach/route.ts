@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import OpenAI from 'openai'
 import { getCaller, getGroupRole, isManager, serverDb as supabase, unauthorized } from '../../lib/auth'
+import { notifyGroup } from '../../lib/notify'
 
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! })
 
@@ -65,13 +66,8 @@ export async function POST(req: NextRequest) {
     if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
     // Notify every teammate (reuses the notifications table → red dot on Protocol).
-    const origin = req.headers.get('origin') || req.headers.get('host') || ''
-    const baseUrl = origin.startsWith('http') ? origin : `https://${origin}`
     try {
-      await fetch(`${baseUrl}/api/notifications`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ groupId, category: 'Protocol', message: `New team rule: ${content.slice(0, 90)}`, createdByEmail: userEmail, createdByUserId: userId })
-      })
+      await notifyGroup({ groupId, category: 'Protocol', message: `New team rule: ${content.slice(0, 90)}`, createdByEmail: userEmail, createdByUserId: userId })
     } catch { /* notify failure shouldn't block the save */ }
     return NextResponse.json({ success: true, savedTo: 'your whole company (team notified)' })
   }

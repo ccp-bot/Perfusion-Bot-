@@ -5,6 +5,8 @@ What shipped, newest first. The weekly brief adds a section each week from the c
 ## Week of Dec 14, 2026
 - Security: owner/admin API routes (uploads, Global Library, taught rules, reports, groups, checklists, chat, daily
   tasks) now verify the signed-in session on the server instead of trusting an email or role sent by the app
+- Security: every remaining route (history, logbook, notes, cases, profile, schedule, inventory, exports…) checks the
+  signed-in user; all database access moved to the server key, ready for the RLS lock-down (supabase-lockdown.sql)
 - Answer check (Safety check 1): numbers from documents must be quoted word-for-word and are double-checked against
   the quote's labels; unclear answers are withheld and auto-reported; the source lines show under each answer
 - "What do I need to do today" always shows the checklist (more phrasings, WhatsApp mode, group not loaded yet)

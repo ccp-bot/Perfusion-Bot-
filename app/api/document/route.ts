@@ -1,10 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { getCaller, getGroupRole, serverDb as supabase, unauthorized, forbidden } from '../../lib/auth'
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
 
 // GET /api/document?name=<source_file>&groupId=&userId= — reassemble a saved document's full text
 // from its chunks, so the user can view the exact file COR cited. Scoped to what they can see.
@@ -12,8 +8,12 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const name = searchParams.get('name')
   const groupId = searchParams.get('groupId')
-  const userId = searchParams.get('userId')
   if (!name) return NextResponse.json({ error: 'Missing name' }, { status: 400 })
+  // Verified caller; a groupId counts only if they belong to that hospital.
+  const caller = await getCaller(req)
+  if (!caller) return unauthorized()
+  const userId = caller.id
+  if (groupId && !(await getGroupRole(caller, groupId))) return forbidden('Not a member of this group')
 
   async function fetchRows(sel: string) {
     return supabase.from('documents').select(sel).eq('source_file', name).order('created_at', { ascending: true })

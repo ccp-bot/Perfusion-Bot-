@@ -1,18 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { getCaller, serverDb as supabase, unauthorized } from '../../../lib/auth'
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
 
 export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url)
-  const userId = searchParams.get('userId')
-
-  if (!userId) {
-    return NextResponse.json({ error: 'No user ID' }, { status: 400 })
-  }
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
 
   const { data, error } = await supabase
     .from('documents')
@@ -29,12 +22,17 @@ export async function GET(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
   const { id } = await req.json()
 
+  // Your own entries only.
   const { error } = await supabase
     .from('documents')
     .delete()
     .eq('id', id)
+    .eq('user_id', userId)
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 })

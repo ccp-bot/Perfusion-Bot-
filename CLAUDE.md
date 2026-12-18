@@ -164,6 +164,9 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
 - API auth: never trust userId / email / role from the request. Use `getCaller(req)` and `getGroupRole(caller, groupId)`
   from app/lib/auth.ts (verifies the Bearer session token; AuthFetch.tsx adds it to every /api/ fetch in the browser).
   Scripts: `Authorization: Bearer <user access token>` or `Bearer <SUPABASE_SERVICE_ROLE_KEY>` (= platform owner)
+  All DB access goes through `serverDb` (service role); the browser uses Supabase for sign-in only. After
+  supabase-lockdown.sql the anon key can't touch any table, so a new route on the anon client will fail. Plain-link
+  downloads use openApiDownload() (app/lib/apiDownload.ts) → a 2-minute ticket; add new download paths to /api/download-ticket.
 - Always provide COMPLETE file replacements, never partial edits
 - Import paths for lib/supabase.ts vary by file location — double check
 - File naming is case-sensitive on Vercel (e.g. Equipment.Icon.png not equipment.icon.png)

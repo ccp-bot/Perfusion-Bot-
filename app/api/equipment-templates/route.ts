@@ -1,16 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { getCaller, serverDb as supabase, unauthorized } from '../../lib/auth'
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
 
 // GET /api/equipment-templates?userId=xxx
 export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url)
-  const userId = searchParams.get('userId')
-  if (!userId) return NextResponse.json({ error: 'Missing userId' }, { status: 400 })
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
 
   const { data, error } = await supabase
     .from('equipment_templates')
@@ -24,8 +20,12 @@ export async function GET(req: NextRequest) {
 
 // POST /api/equipment-templates — create a template
 export async function POST(req: NextRequest) {
-  const { userId, userEmail, name, equipment } = await req.json()
-  if (!userId || !name) return NextResponse.json({ error: 'Missing userId or name' }, { status: 400 })
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
+  const userEmail = caller.email
+  const { name, equipment } = await req.json()
+  if (!name) return NextResponse.json({ error: 'Missing name' }, { status: 400 })
 
   const { data, error } = await supabase
     .from('equipment_templates')
@@ -46,8 +46,10 @@ export async function POST(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const id = searchParams.get('id')
-  const userId = searchParams.get('userId')
-  if (!id || !userId) return NextResponse.json({ error: 'Missing id or userId' }, { status: 400 })
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
+  if (!id) return NextResponse.json({ error: 'Missing id or userId' }, { status: 400 })
 
   const { error } = await supabase
     .from('equipment_templates')

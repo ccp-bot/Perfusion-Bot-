@@ -1,10 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { getCaller, getGroupRole, isManager, serverDb as supabase, unauthorized, forbidden } from '../../lib/auth'
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
 
 const DEFAULT_LOGBOOK_FIELDS = [
   'Patient Initials',
@@ -33,6 +29,10 @@ export async function GET(req: NextRequest) {
     })
   }
 
+  const caller = await getCaller(req)
+  if (!caller) return unauthorized()
+  if (!(await getGroupRole(caller, groupId))) return forbidden('Not a member of this group')
+
   const { data } = await supabase
     .from('case_templates')
     .select('template_type, fields')
@@ -50,10 +50,13 @@ export async function GET(req: NextRequest) {
 
 // POST /api/templates — create or update a template
 export async function POST(req: NextRequest) {
-  const { groupId, fields, templateType, userId, userRole } = await req.json()
+  const caller = await getCaller(req)
+  if (!caller) return unauthorized()
+  const userId = caller.id
+  const { groupId, fields, templateType } = await req.json()
 
   if (!groupId || !fields || !templateType) return NextResponse.json({ error: 'Missing fields' }, { status: 400 })
-  if (userRole !== 'owner' && userRole !== 'admin') {
+  if (!isManager(await getGroupRole(caller, groupId))) {
     return NextResponse.json({ error: 'Only owners and admins can edit templates' }, { status: 403 })
   }
 

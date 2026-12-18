@@ -1,10 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { getCaller, getGroupRole, isManager, serverDb as supabase, unauthorized } from '../../../lib/auth'
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
 
 function parseRotation(rules: string): 'daily' | 'weekly' {
   const lower = (rules || '').toLowerCase()
@@ -28,12 +24,14 @@ function getMondayOf(date: Date): Date {
 }
 
 export async function POST(req: NextRequest) {
-  const { groupId, userRole, members, shiftTypes, timeOffDates, startDate, weeks } = await req.json()
+  const caller = await getCaller(req)
+  if (!caller) return unauthorized()
+  const { groupId, members, shiftTypes, timeOffDates, startDate, weeks } = await req.json()
 
   if (!groupId || !members || !shiftTypes) {
     return NextResponse.json({ error: 'Missing fields' }, { status: 400 })
   }
-  if (userRole !== 'owner' && userRole !== 'admin') {
+  if (!isManager(await getGroupRole(caller, groupId))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 403 })
   }
 

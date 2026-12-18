@@ -1,10 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { getCaller, getGroupRole, isManager, serverDb as supabase, unauthorized, forbidden } from '../../lib/auth'
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
 
 // GET /api/time-off?groupId=xxx&userId=yyy — get time-off requests
 export async function GET(req: NextRequest) {
@@ -14,6 +10,9 @@ export async function GET(req: NextRequest) {
   const pendingOnly = searchParams.get('pending')
 
   if (!groupId) return NextResponse.json({ requests: [] })
+  const caller = await getCaller(req)
+  if (!caller) return unauthorized()
+  if (!(await getGroupRole(caller, groupId))) return forbidden('Not a member of this group')
 
   let query = supabase
     .from('time_off_requests')
@@ -30,9 +29,14 @@ export async function GET(req: NextRequest) {
 
 // POST /api/time-off — create a time-off request
 export async function POST(req: NextRequest) {
-  const { groupId, userId, userEmail, date, reason } = await req.json()
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
+  const userEmail = caller.email
+  const { groupId, date, reason } = await req.json()
 
-  if (!groupId || !userId || !date) return NextResponse.json({ error: 'Missing fields' }, { status: 400 })
+  if (!groupId || !date) return NextResponse.json({ error: 'Missing fields' }, { status: 400 })
+  if (!(await getGroupRole(caller, groupId))) return forbidden('Not a member of this group')
 
   const { error } = await supabase.from('time_off_requests').insert({
     group_id: groupId,
@@ -49,10 +53,15 @@ export async function POST(req: NextRequest) {
 
 // PATCH /api/time-off — approve or deny a request (Admin/Owner only)
 export async function PATCH(req: NextRequest) {
-  const { id, status, userRole } = await req.json()
+  const caller = await getCaller(req)
+  if (!caller) return unauthorized()
+  const { id, status } = await req.json()
 
   if (!id || !status) return NextResponse.json({ error: 'Missing fields' }, { status: 400 })
-  if (userRole !== 'owner' && userRole !== 'admin') {
+  // Owner/admin of the group the request belongs to.
+  const { data: reqRow } = await supabase.from('time_off_requests').select('group_id').eq('id', id).maybeSingle()
+  if (!reqRow) return NextResponse.json({ error: 'Request not found' }, { status: 404 })
+  if (!isManager(await getGroupRole(caller, reqRow.group_id))) {
     return NextResponse.json({ error: 'Only owners and admins can manage requests' }, { status: 403 })
   }
   if (status !== 'approved' && status !== 'denied') {

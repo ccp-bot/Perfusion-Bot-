@@ -1,11 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { getCaller, getGroupRole, serverDb as supabase, unauthorized, forbidden } from '../../lib/auth'
 import OpenAI from 'openai'
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! })
 
 async function embed(text: string): Promise<number[] | null> {
@@ -17,9 +13,9 @@ async function embed(text: string): Promise<number[] | null> {
 
 // GET /api/notes?userId=xxx — list a user's notes (title, folder, content)
 export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url)
-  const userId = searchParams.get('userId')
-  if (!userId) return NextResponse.json({ error: 'Missing userId' }, { status: 400 })
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
 
   const { data, error } = await supabase
     .from('documents')
@@ -42,8 +38,12 @@ export async function GET(req: NextRequest) {
 
 // POST /api/notes — create a text note { userId, title, body, folder }
 export async function POST(req: NextRequest) {
-  const { userId, title, body, folder, groupId } = await req.json()
-  if (!userId || (!title?.trim() && !body?.trim())) {
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
+  const { title, body, folder, groupId } = await req.json()
+  if (groupId && !(await getGroupRole(caller, groupId))) return forbidden('Not a member of this group')
+  if ((!title?.trim() && !body?.trim())) {
     return NextResponse.json({ error: 'A title or some text is required' }, { status: 400 })
   }
   const text = (body || '').toString()
@@ -72,8 +72,11 @@ export async function POST(req: NextRequest) {
 
 // PATCH /api/notes — update { id, userId, title?, body?, folder? }
 export async function PATCH(req: NextRequest) {
-  const { id, userId, title, body, folder } = await req.json()
-  if (!id || !userId) return NextResponse.json({ error: 'Missing id or userId' }, { status: 400 })
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
+  const { id, title, body, folder } = await req.json()
+  if (!id) return NextResponse.json({ error: 'Missing id or userId' }, { status: 400 })
 
   const update: Record<string, any> = {}
   if (title !== undefined) update.source_file = (title || 'Untitled').toString().slice(0, 200)
@@ -90,8 +93,11 @@ export async function PATCH(req: NextRequest) {
 
 // DELETE /api/notes — { id, userId }
 export async function DELETE(req: NextRequest) {
-  const { id, userId } = await req.json()
-  if (!id || !userId) return NextResponse.json({ error: 'Missing id or userId' }, { status: 400 })
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
+  const { id } = await req.json()
+  if (!id) return NextResponse.json({ error: 'Missing id or userId' }, { status: 400 })
   const { error } = await supabase.from('documents').delete().eq('id', id).eq('user_id', userId)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ success: true })

@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { getCaller, unauthorized } from '../../lib/auth'
 import OpenAI from 'openai'
 
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! })
 
 export async function POST(req: NextRequest) {
+  // Signed-in users only (each call costs money).
+  if (!(await getCaller(req))) return unauthorized()
   const formData = await req.formData()
   const audioFile = formData.get('audio') as File
 
