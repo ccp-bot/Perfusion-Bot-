@@ -9,7 +9,11 @@ COR's Global Library. This file is the record of what COR has and what it still 
    rotation below, plus revision checks on everything marked `ingested`. New finds are added as `found`.
 2. **You review:** change `found` → `approved` or `rejected` (add a reason in Notes).
 3. **You upload:** download the PDF from the official link, upload it in COR → Global Library
-   (folder = manufacturer), then mark it `ingested` with the date.
+   (folder = manufacturer), then mark it `ingested` with the date. Name the file
+   `Device model - IFU rev X (YYYY-MM) - Region.pdf`, for example
+   `Cardiohelp HLS Set Advanced - IFU rev 2.3 (2025-01) - US.pdf`. COR stamps the folder and file name on every
+   chunk, so this name is how it tells one device's IFU from another's and cites the revision. Keep the same file name
+   when you upload a newer revision: the old one is archived automatically.
 4. **Revisions:** when the scout finds a newer revision of an `ingested` IFU it adds a new row marked `revision found`.
    Replace the old file in the Global Library, then mark the old row `superseded`.
 
@@ -26,6 +30,16 @@ Fill in the department's devices (model names and catalog numbers help the scout
 | Device | Manufacturer | Model / catalog # | Where used |
 |---|---|---|---|
 | | | | |
+
+## UCD pilot
+
+Before loading the whole list, prove retrieval works on 5 UC Davis devices, one per critical category: heart-lung
+machine, oxygenator/reservoir, ECMO console, heater-cooler, cardioplegia system.
+
+1. Fill in those 5 under "Our equipment" and upload their official IFUs with the naming rule above.
+2. Write ~20 questions with known answers from those IFUs (max flow, prime volume, rated duration, minimum operating
+   level, alarms, heater-cooler cleaning steps) and add them to `evals/`.
+3. Ask COR each one. Pass = right number, right device, IFU revision cited. Fix every miss before adding more devices.
 
 ## Rotation
 

@@ -161,6 +161,23 @@ export async function POST(req: NextRequest) {
     if (groupId) arch = arch.eq('group_id', groupId)
     await arch
   }
+  // Same for the Global Library (IFUs): re-uploading a file with the same name in the same folder
+  // archives the old revision instead of stacking two versions that COR would both search.
+  if (file && isGlobal) {
+    let arch = supabase.from('documents').update({ archived: true, embedding: null })
+      .eq('institution_id', 'GLOBAL').eq('category', category).eq('source_file', fileName).eq('archived', false)
+    arch = folder ? arch.eq('folder', folder) : arch.is('folder', null)
+    await arch
+  }
+
+  // Global Library chunks (IFUs) get a device header on every chunk. IFU text from different devices
+  // reads almost the same, so without it a chunk like "max flow 7 L/min" can't be tied to its device.
+  // The header comes from the folder (manufacturer) and the file name, e.g.
+  // "Getinge - Cardiohelp HLS Set Advanced - IFU rev 2.3 (2025-01) - US.pdf".
+  const docLabel = fileName.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim()
+  const chunkHeader = isGlobal
+    ? `[Global Library · ${folder ? `${folder} · ` : ''}${docLabel}]\n`
+    : ''
 
   // Save the ORIGINAL file to storage so it can be viewed later (real PDF/Word/image), not just text.
   if (file && fileBuffer) {
@@ -181,7 +198,8 @@ export async function POST(req: NextRequest) {
   let savedCount = 0
   let lastError = ''
 
-  for (const chunk of chunks) {
+  for (const rawChunk of chunks) {
+    const chunk = chunkHeader + rawChunk
     // Embedding is only needed for AI search — if it fails, still save the entry.
     let embedding: number[] | null = null
     try {
