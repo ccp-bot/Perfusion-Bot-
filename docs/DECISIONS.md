@@ -1,0 +1,63 @@
+# COR Design Decisions
+
+Why COR is built the way it is. Read before changing retrieval, scheduling, auth, ingestion or the build.
+Add new entries at the top of the right section: date — decision — why.
+
+## Product and safety
+
+- **COR is decision support for licensed professionals, not a clinical replacement.** Every answer cites a source;
+  the disclaimer and third-party-AI consent are versioned (`corConsent_v2`, Jul 9) so App Store review and users see it.
+- **Knowledge comes only from what is put into COR** (books, standards, IFUs, institution protocols), not the open web.
+- **Per-hospital isolation.** A hospital's protocols, logbook and team chat never surface for another hospital.
+  Two cross-institution leaks were fixed (Jul 13, Jul 15) — any retrieval change must keep the group filter.
+- **Three teaching scopes** (Jun 17): personal / company / global. Global rules and the Global Library are owner-only.
+- **WhatsApp team chat is a separate, private brain** (Jul 27): used only when the perfusionist asks about the chat;
+  owner-only for now.
+
+## Retrieval and answers
+
+- **Retrieval before generation** — what gets pulled is the highest-leverage control (pull the right chart before the case).
+- **Hybrid search** (Jun 17): semantic + keyword pass, so a named protocol (e.g. a surgeon's name) always surfaces.
+  Match threshold lowered 0.65 → 0.4 (Jun 16) because relevant protocols were being dropped on normal phrasing.
+- **Taught rules always load** (Jun 17), injected as authoritative corrections, not dependent on RAG matching;
+  applied silently rather than announced.
+- **Mandatory SOURCES line** (Jul 9): COR must attribute to the specific retrieved document and must not label general
+  knowledge as an institutional protocol (mis-attribution was judged dangerous).
+- **Flagged answers are the feedback loop**: Reports → taught corrections → eval set.
+- **Wide retrieval, then filter** (Dec 18): `match_documents` asks for 60 matches and the keyword pass 100 rows because
+  both search every hospital and are filtered afterwards. Moving the filter into SQL is on the roadmap.
+
+## Scheduling and notifications
+
+- **pg_cron over Vercel cron** for user-facing schedules (staffing prompts, checklist rollover) — timezone/DST reliability.
+- **Staffing prompts**: claim-locking (first responder locks it), mandatory confirmation, visible attribution.
+- **Scheduled prompts and broadcast fan-out stay separate** — different permission concerns.
+- **Claude scheduled tasks are for running the business** (health checks, briefs, IFU scouting), never for staff-facing
+  features, and never push to `main`.
+- **Daily tasks: "today" is Pacific time** (`DEPT_TIMEZONE`, default America/Los_Angeles).
+
+## Daily Task Assistant (Dec 11–18)
+
+- **COR is the master equipment list**; the Excel sheet is import/export only.
+- **Only owners/admins add or remove equipment** (enforced on the server); everyone can edit dates, tags, notes.
+- **A cart with no expiration date counts as expired**; inventory with no date is flagged "Needs date" —
+  unless switched to "Doesn't expire".
+- **A "what do I need to do today" request always gets the checklist**, even in WhatsApp mode or mid case-log.
+
+## Build, deploy and mobile
+
+- **Push to `main` = production deploy** (Vercel auto-deploy). Work on branches.
+- **iOS and Android are Capacitor shells that load the live site**, so most updates need no store release.
+  Rebuild Android only when the shell changes.
+- **PDF text extraction uses `unpdf`** (Jul 10) — `pdf-parse` crashes in Vercel serverless.
+- **Original uploaded files are stored in Supabase Storage** (`originals`) so the source viewer shows the real document.
+- **Google Play needs an Organization developer account** for medical apps (D-U-N-S required).
+
+## Hard-won learnings
+
+- File names are case-sensitive on Vercel in production.
+- Web Speech API (mic) only works over HTTPS, not localhost.
+- Auto-save must pass the final messages array inside `sendMessage`, not via `useEffect`.
+- PowerShell doesn't support `&&` — run git commands one at a time.
+- Anthropic API credits are billed separately from a Claude.ai subscription.
+- Never hardcode keys in scripts (an OpenAI key committed in March was auto-revoked by OpenAI; fixed Jun 16).

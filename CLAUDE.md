@@ -6,6 +6,16 @@ A specialized AI chatbot for cardiovascular perfusionists built with Next.js, de
 Live URL: perfusion-bot.vercel.app
 Repo: https://github.com/ccp-bot/Perfusion-Bot-
 
+## Project Docs (read before starting work)
+- docs/ROADMAP.md — the single backlog, by lane; P0 safety/security items come first
+- docs/DECISIONS.md — why things are built the way they are
+- docs/CHANGELOG.md — what shipped, by week
+- docs/IFU-QUEUE.md — IFUs found by the IFU scout, waiting for review and Global Library upload
+- docs/SCHEDULED-TASKS.md — the recurring jobs that watch COR, with their prompts
+- docs/PROJECT-INSTRUCTIONS.md — standing instructions for the COR project in Claude
+- evals/ — test questions built from flagged wrong answers
+- Never push to main from a thread or scheduled task: branch + PR (main auto-deploys to production)
+
 ## Tech Stack
 - Framework: Next.js 16.2 (app router)
 - Database: Supabase (pgvector for embeddings, postgres for data)
@@ -153,15 +163,9 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
 - Push to GitHub triggers auto-deploy on Vercel
 
 ## Future Features Roadmap
-1. New conversation button — clear chat and start a fresh conversation
-2. Logbook voice mode — talk through a case and COR summarizes with follow-up questions
-3. Image analysis — upload cannulation/circuit photos for COR to analyze
-4. Case log stats — track bypass times, temps, and cases per month with dashboard
-5. Mobile optimization — make UI look great on phone/tablet
-6. Multi-user groups with role-based access:
-   - Owner (Clifton): creates groups/institutions, full control
-   - Admin (Group Leader): manages shared knowledge base, edits saved info for their group
-   - Worker (Perfusionist): uses chat and personal logbook, reads shared group content
+Moved to docs/ROADMAP.md (single backlog, by lane). Roles: Owner (Clifton) creates groups/institutions with full
+control; Admin (group leader) manages the group's shared knowledge; Worker (perfusionist) uses chat and a personal
+logbook and reads shared group content.
 
 ## Business Context
 - Proof of concept for an AI agency business targeting cardiovascular perfusionists
