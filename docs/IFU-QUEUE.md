@@ -29,7 +29,12 @@ Fill in the department's devices (model names and catalog numbers help the scout
 
 | Device | Manufacturer | Model / catalog # | Where used |
 |---|---|---|---|
-| | | | |
+| Heart-lung machine (Quantum Perfusion System) | Spectrum Medical | Quantum — confirm console model | CPB (UCD) |
+| Quantum Workstation | Spectrum Medical | Quantum Workstation | CPB (UCD) |
+| Centrifugal pump + disposable | Spectrum Medical | Quantum — confirm pump head / disposable catalog # | CPB (UCD) |
+| "QV2" | Spectrum Medical | Confirm exact name (Quantum Ventilation / Diagnostic module?) | CPB (UCD) |
+| VitalFlow ECMO console + pump | Medtronic (ex-MC3, FDA K250199 console) | VitalFlow — confirm console / pump catalog # | ECMO (UCD) |
+| Cardiohelp ECMO system | Getinge (Maquet) | Cardiohelp-i + HLS Set Advanced | ECMO (UCD) |
 
 ## UCD pilot
 
@@ -60,6 +65,10 @@ Haemonetics, Fresenius / Xenios, Edwards, Werfen, Nipro, Braile.
 
 | Status | Cat | Device | Manufacturer | Model / catalog # | IFU doc # · rev · date | Region | Official link | Found | Notes |
 |---|---|---|---|---|---|---|---|---|---|
+| found | 5 | Cardiohelp-i console | Getinge (Maquet) | Cardiohelp-i | MCP DMS 2183212 v12 · confirm rev/date on cover | US | [getinge.com](https://getinge.com/dam/hospital/documents/english/mcp-dms-2183212-v12-ifu_-cardiohelp-i_-mcv-ga-10000724-en_-us-en-us.pdf) | 2026-12-18 | UCD pilot |
+| found | 5 | HLS Set Advanced | Getinge (Maquet) | HLS Set Advanced 5.0 / 7.0 | MCP DMS 2014678 v6 · confirm rev/date on cover | US | [getinge.com](https://getinge.com/dam/hospital/documents/english/mcp-dms-2014678-v6-ifu_-hls-set-advanced_-g-660_-us-en-us.pdf) | 2026-12-18 | UCD pilot. Check Getinge's US indications-for-use change letter too |
+| login required | 1 | Quantum Perfusion System (all modules) | Spectrum Medical | Quantum | — | US | Not posted publicly; request from Spectrum rep | 2026-12-18 | UCD pilot |
+| login required | 5 | VitalFlow ECMO system | Medtronic | VitalFlow | — | US | Medtronic rep or [manuals.medtronic.com](https://manuals.medtronic.com/) | 2026-12-18 | UCD pilot |
 
 ## Scout log
 
