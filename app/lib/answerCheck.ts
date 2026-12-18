@@ -58,16 +58,40 @@ export function numberTokens(s: string): string[] {
   return Array.from(new Set(found.map(x => x.replace(/\s+/g, ''))))
 }
 
-// Which document (if any) contains this quote word-for-word. "..." may skip text inside one passage.
+// The most text a quote may silently skip between two of its pieces. Enough to drop a sentence or two inside one
+// table row or paragraph ("Neck arterial 18 Fr Fem-Flex."), not enough to stitch two different rows together.
+const MAX_SKIP = 200
+
+// Do the pieces appear in this text, in order, each starting within MAX_SKIP characters of the previous one?
+function inOrderNearby(hay: string, pieces: string[]): boolean {
+  let start = hay.indexOf(pieces[0])
+  while (start !== -1) {
+    let pos = start + pieces[0].length
+    let ok = true
+    for (let i = 1; i < pieces.length; i++) {
+      const next = hay.indexOf(pieces[i], pos)
+      if (next === -1 || next - pos > MAX_SKIP) { ok = false; break }
+      pos = next + pieces[i].length
+    }
+    if (ok) return true
+    start = hay.indexOf(pieces[0], start + 1)
+  }
+  return false
+}
+
+// Which document (if any) contains this quote. The quote is split into pieces at "...", and after each sentence,
+// colon or semicolon; every piece must be copied exactly, in order, close together, inside ONE paragraph (or table
+// row) of one document. So a quote may leave out a sentence (models often do, without marking it) but cannot
+// combine text from different rows or paragraphs.
 export function locateQuote(quote: string, sources: CheckSource[]): string | null {
   const parts = norm(quote)
-    .split(/\[?\.\.\.\]?/)
+    .split(/\[?\.\.\.\]?|(?<=[.:;])\s+/)
     .map(p => p.trim().replace(/^[.,;:\s]+|[.,;:\s]+$/g, ''))
-    .filter(p => p.length >= 4)
+    .filter(p => p.length >= 3)
   if (parts.length === 0) return null
   for (const s of sources) {
-    const c = norm(s.content)
-    if (parts.every(p => c.includes(p))) return s.name
+    const paragraphs = (s.content || '').split(/\n\s*\n/).map(norm)
+    if (paragraphs.some(p => inOrderNearby(p, parts))) return s.name
   }
   return null
 }
