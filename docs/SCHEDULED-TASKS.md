@@ -116,6 +116,7 @@ Find official instructions for use (IFUs) for perfusion devices to add to COR, a
 Repo: ccp-bot/Perfusion-Bot- (never push to main; never upload anything to COR).
 
 1. Clone the repo and read docs/IFU-QUEUE.md: its rules, "Our equipment", "Rotation" (Next category) and the Queue.
+   Also read docs/US-DEVICE-LIST.md: search first for this category's devices marked ⬜ there.
 2. Search this run's category (the "Next category" number) and, every run, each device listed under "Our equipment".
    Use web search and web fetch. Look on manufacturers' own eIFU portals and product pages and on FDA (510(k)/PMA)
    records. Do not use third-party PDF sites as the link.
