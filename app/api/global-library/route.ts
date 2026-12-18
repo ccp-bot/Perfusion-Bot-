@@ -1,25 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { getCaller, serverDb as supabase, SUPER_OWNER } from '../../lib/auth'
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
-
-const SUPER_OWNER = 'cliftonmarschel@gmail.com'
 // Platform-wide reference documents (IFUs, standards) live in `documents` as institution_id='GLOBAL',
 // category='Equipment', with a real source_file. Empty folders are marker rows (source_file='__folder__').
 const CAT = 'Equipment'
 const FOLDER_MARKER = '__folder__'
 
-function isOwner(email: string | null) {
-  return !!email && email.toLowerCase() === SUPER_OWNER
+// Platform owner only — checked from the verified session token (app/lib/auth.ts), not an email in the request.
+async function isOwner(req: NextRequest) {
+  const caller = await getCaller(req)
+  return !!caller?.isPlatformOwner
 }
 
-// GET /api/global-library?email= — list global reference docs (grouped by file) + folder markers
+// GET /api/global-library — list global reference docs (grouped by file) + folder markers
 export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url)
-  if (!isOwner(searchParams.get('email'))) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
+  if (!(await isOwner(req))) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
 
   const { data, error } = await supabase
     .from('documents')
@@ -42,26 +37,26 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ docs: [...byFile.values(), ...markers] })
 }
 
-// POST /api/global-library — { action:'createFolder', folder, email }
+// POST /api/global-library — { action:'createFolder', folder }
 export async function POST(req: NextRequest) {
-  const { action, folder, email } = await req.json()
-  if (!isOwner(email)) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
+  if (!(await isOwner(req))) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
+  const { action, folder } = await req.json()
   if (action !== 'createFolder') return NextResponse.json({ error: 'Unknown action' }, { status: 400 })
   if (!folder?.trim()) return NextResponse.json({ error: 'Missing folder' }, { status: 400 })
 
   const { error } = await supabase.from('documents').insert({
     content: '', embedding: null, institution_id: 'GLOBAL', category: CAT,
     user_id: null, group_id: null, source_file: FOLDER_MARKER, folder: folder.trim(),
-    uploaded_by: email, created_at: new Date().toISOString(),
+    uploaded_by: SUPER_OWNER, created_at: new Date().toISOString(),
   })
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ success: true })
 }
 
-// DELETE /api/global-library — { email, sourceFile } (one doc) or { email, folder } (folder + contents)
+// DELETE /api/global-library — { sourceFile } (one doc) or { folder } (folder + contents)
 export async function DELETE(req: NextRequest) {
-  const { email, sourceFile, folder } = await req.json()
-  if (!isOwner(email)) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
+  if (!(await isOwner(req))) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
+  const { sourceFile, folder } = await req.json()
 
   const base = () => supabase.from('documents').delete().eq('institution_id', 'GLOBAL').eq('category', CAT)
 

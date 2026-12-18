@@ -1,17 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { getCaller, getGroupRole, serverDb as supabase, unauthorized } from '../../../lib/auth'
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
-
-// GET /api/groups/members?groupId=xxx — get all members of a group
+// GET /api/groups/members?groupId=xxx — get all members of a group (members of that group only)
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const groupId = searchParams.get('groupId')
 
   if (!groupId) return NextResponse.json({ error: 'No group ID' }, { status: 400 })
+
+  const caller = await getCaller(req)
+  if (!caller) return unauthorized()
+  if (!(await getGroupRole(caller, groupId))) return NextResponse.json({ error: 'Not a member of this group' }, { status: 403 })
 
   const { data: members, error } = await supabase
     .from('group_members')

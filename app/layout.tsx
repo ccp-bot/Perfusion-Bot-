@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import AuthFetch from "./components/AuthFetch";
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -37,6 +38,7 @@ export default function RootLayout({
         <link rel="apple-touch-icon" href="/icons/icon-192x192.png" />
       </head>
       <body style={{ margin: 0, background: '#0f1117' }}>
+        <AuthFetch />
         {children}
         <script
           dangerouslySetInnerHTML={{

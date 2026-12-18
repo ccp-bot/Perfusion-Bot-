@@ -35,13 +35,19 @@ Last updated: 2026-12-18
       searchable. (Cause of the Dec 18 cannula incident: `unpdf` flattens tables and drops empty cells.)
 - [ ] **Add `/api/document` (and the other read routes) to the caller check below**, and serve original files through
       signed links instead of public ones.
-- [ ] **Verify the caller on the server for every owner/admin action.** These routes decide who the caller is from an
-      email sent in the request body or query string, which anyone can type:
-      `/api/teach` (global taught rules — injected as authoritative corrections into every hospital's answers),
-      `/api/upload` (scope=global), `/api/global-library`, `/api/reports`, `/api/control-center`,
-      `/api/whatsapp-times`, `/api/groups`, and the owner checks in `/api/chat`.
-      Use the pattern already in `/api/admin/users` and `/api/account/delete`: read the `Authorization: Bearer` token,
-      call `auth.getUser(token)` with the service-role client, then check the verified email and `group_members.role`.
+- [x] **Verify the caller on the server for every owner/admin action** (Dec 18, branch `claude/project-thread-yt6a76`).
+      `app/lib/auth.ts` checks the `Authorization: Bearer` session token and reads `group_members.role`;
+      `app/components/AuthFetch.tsx` adds the token to every `/api/` call. Done for `/api/upload`, `/api/global-library`,
+      `/api/teach`, `/api/reports`, `/api/control-center`, `/api/whatsapp-times`, `/api/groups`, `/api/groups/members`,
+      `/api/checklists` (write), `/api/chat`, `/api/daily-tasks` (+ export). Also fixed `/api/groups` PATCH treating every
+      member as owner (`requesterRole = requesterRole`).
+- [ ] **Same caller check for the per-user routes.** These still take `userId` (or `groupId`) from the request:
+      `/api/history`, `/api/logbook`, `/api/chat/logbook`, `/api/notes`, `/api/cases`, `/api/case-events`,
+      `/api/case-equipment`, `/api/profile`, `/api/workplaces`, `/api/notifications`, `/api/time-off`, `/api/schedule`
+      (+ generate), `/api/answer-templates`, `/api/equipment-templates`, `/api/templates`, `/api/inventory`,
+      `/api/document`, `/api/export`, `/api/checklists` GET + download. Swap the body's `userId` for `getCaller(req).id`
+      and check membership with `getGroupRole`. `window.open('/api/export…')` and the checklist download link can't send
+      a header, so they need a short-lived signed link instead.
 - [ ] **Move writes off the public anon key.** `documents`, taught rules and `reports` are written with
       `NEXT_PUBLIC_SUPABASE_ANON_KEY`, which ships to every browser, so those tables appear to accept anonymous writes
       directly through Supabase. Write with the service-role key on the server and tighten RLS so anon can't insert/update.

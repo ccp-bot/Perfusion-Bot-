@@ -5,6 +5,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { handleTaskMessage } from '../../lib/taskAssistant'
 import { isTodayListRequest } from '../../lib/todoIntent'
 import { checkAnswer, blockedMessage, type CheckSource } from '../../lib/answerCheck'
+import { getCaller, getGroupRole, isManager, unauthorized } from '../../lib/auth'
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -20,7 +21,6 @@ const admin = createClient(
 
 // Free (Tier 1) users get this many questions per day. Hospital users + owner are unlimited.
 const FREE_DAILY_LIMIT = 10
-const SUPER_OWNER = 'cliftonmarschel@gmail.com'
 
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! })
 // A stuck AI call must not hang the chat until Vercel kills it at 300 s (the phone then shows an error) —
@@ -29,10 +29,24 @@ const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY!, timeou
 const TRY_AGAIN = `COR couldn't finish that answer just now. Please send your question again.`
 
 export async function POST(req: NextRequest) {
-  const { message, messages, saveMode, category, summaryToSave, userId, groupId, userEmail, caseLogMode, caseLogData, logbookFields, caseNotesFields, whatsappMode } = await req.json()
+  const { message, messages, saveMode, category, summaryToSave, groupId: rawGroupId, caseLogMode, caseLogData, logbookFields, caseNotesFields, whatsappMode } = await req.json()
+
+  // Who is asking comes from the verified session token (app/lib/auth.ts), never from userId / userEmail in the
+  // body. A groupId is only accepted when the caller belongs to that hospital (or is the platform owner).
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
+  const userEmail = caller.email
+  const groupId: string = rawGroupId || ''
+  const groupRole = await getGroupRole(caller, groupId)
+  if (groupId && !groupRole) return NextResponse.json({ error: 'You are not a member of that hospital.' }, { status: 403 })
 
   // ── SAVE MODE ──────────────────────────────────────────────
   if (saveMode && summaryToSave && category) {
+    // Personal categories — anyone. Shared hospital content (Protocol, Policy, …) — owners/admins only.
+    if (!['Logbook', 'Case Notes', 'Notes'].includes(category) && !isManager(groupRole)) {
+      return NextResponse.json({ answer: `Only owners and admins can save to **${category}**.` })
+    }
     const embeddingResponse = await openai.embeddings.create({
       model: 'text-embedding-3-small',
       input: summaryToSave,
@@ -246,7 +260,7 @@ Return only the summary, no preamble.`
   // ── FREE-TIER DAILY USAGE LIMIT ────────────────────────────
   // Tier 1 (no hospital group, not the owner) is capped per day. Checked before any
   // paid AI calls. Fails open on any error (e.g. table not created yet) so chat never breaks.
-  const isFreeTier = !groupId && userEmail?.toLowerCase() !== SUPER_OWNER
+  const isFreeTier = !groupId && !caller.isPlatformOwner
   if (isFreeTier && userId && process.env.SUPABASE_SERVICE_ROLE_KEY) {
     try {
       const today = new Date().toISOString().split('T')[0]

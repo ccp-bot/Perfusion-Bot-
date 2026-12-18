@@ -1,14 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
 import OpenAI from 'openai'
+import { getCaller, getGroupRole, isManager, serverDb as supabase, unauthorized } from '../../lib/auth'
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! })
 
-const SUPER_OWNER_EMAIL = 'cliftonmarschel@gmail.com'
 
 async function embed(text: string): Promise<number[] | null> {
   try {
@@ -20,9 +15,14 @@ async function embed(text: string): Promise<number[] | null> {
 // POST /api/teach — save a taught rule at one of three scopes
 //   scope: 'personal' | 'company' | 'global'
 export async function POST(req: NextRequest) {
-  const { scope, text, title, userId, userEmail, groupId, userRole, folder, action } = await req.json()
-  const isAdmin = userRole === 'owner' || userRole === 'admin'
-  const isSuperOwner = userEmail?.toLowerCase() === SUPER_OWNER_EMAIL
+  // Who is calling comes from the verified session token, not from userId / userEmail / userRole in the body.
+  const caller = await getCaller(req)
+  if (!caller) return unauthorized()
+  const { scope, text, title, groupId, folder, action } = await req.json()
+  const userId = caller.id
+  const userEmail = caller.email
+  const isSuperOwner = caller.isPlatformOwner
+  const isAdmin = isManager(await getGroupRole(caller, groupId))
 
   // Create a persistent (empty) folder in COR Global — super-owner only.
   if (action === 'createFolder') {
@@ -92,11 +92,9 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({ error: 'Unknown scope' }, { status: 400 })
 }
 
-// GET /api/teach?email=... — owner lists everything taught to COR globally
+// GET /api/teach — owner lists everything taught to COR globally
 export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url)
-  const email = searchParams.get('email')
-  if (email?.toLowerCase() !== SUPER_OWNER_EMAIL) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
+  if (!(await getCaller(req))?.isPlatformOwner) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
   const { data, error } = await supabase
     .from('documents')
     .select('id, content, folder, source_file, created_at')
@@ -107,10 +105,10 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ rules: data || [] })
 }
 
-// PATCH /api/teach { id, email, content?, folder? } — owner edits a global rule
+// PATCH /api/teach { id, content?, folder? } — owner edits a global rule
 export async function PATCH(req: NextRequest) {
-  const { id, email, content, folder } = await req.json()
-  if (email?.toLowerCase() !== SUPER_OWNER_EMAIL) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
+  if (!(await getCaller(req))?.isPlatformOwner) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
+  const { id, content, folder } = await req.json()
   if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })
   const update: Record<string, any> = {}
   if (folder !== undefined) update.folder = folder ? String(folder).trim() || null : null
@@ -123,10 +121,10 @@ export async function PATCH(req: NextRequest) {
   return NextResponse.json({ success: true })
 }
 
-// DELETE /api/teach { id | folder, email } — owner removes a global rule, or a whole folder + its sub-folders
+// DELETE /api/teach { id | folder } — owner removes a global rule, or a whole folder + its sub-folders
 export async function DELETE(req: NextRequest) {
-  const { id, folder, email } = await req.json()
-  if (email?.toLowerCase() !== SUPER_OWNER_EMAIL) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
+  if (!(await getCaller(req))?.isPlatformOwner) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
+  const { id, folder } = await req.json()
   if (folder) {
     const r1 = await supabase.from('documents').delete().eq('institution_id', 'GLOBAL').eq('folder', folder)
     if (r1.error) return NextResponse.json({ error: r1.error.message }, { status: 500 })
