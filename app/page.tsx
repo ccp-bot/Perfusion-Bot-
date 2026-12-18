@@ -4,6 +4,7 @@ import { useState, useRef, useEffect } from 'react'
 import { supabase } from './lib/supabase'
 import CorThinking from './CorThinking'
 import TaskChecklist from './components/TaskChecklist'
+import { isTodayListRequest } from './lib/todoIntent'
 import { isAndroidApp, shareFileAndroid, shareUrlAndroid, printHtmlAndroid } from './lib/nativeFile'
 
 const CATEGORIES = ['Protocol', 'Case Notes', 'Equipment', 'Policy', 'Logbook', 'Checklists', 'Charting']
@@ -1968,8 +1969,12 @@ export default function Home() {
   async function sendMessage() {
     if (!input.trim() && !attachedImage) return
 
+    // "What do I need to do today?" always shows the checklist — it skips WhatsApp mode and an open case log
+    // (the case log picks up again with the next message).
+    const todoAsk = !attachedImage && isTodayListRequest(input)
+
     // WhatsApp Chat mode — a separate "brain" that answers ONLY from the group chat.
-    if (whatsappMode) {
+    if (whatsappMode && !todoAsk) {
       const userMessage = input.trim()
       if (!userMessage) return
       // "export / excel / spreadsheet" → build the in/out times sheet instead of chatting.
@@ -1989,18 +1994,18 @@ export default function Home() {
           body: JSON.stringify({ message: userMessage, messages, userId: user?.id, groupId: userGroupId, userEmail: user?.email, whatsappMode: true })
         })
         const data = await res.json()
-        const final = [...updated, { role: 'assistant', content: data.answer || 'No response.' }]
+        const final = [...updated, { role: 'assistant', content: data.answer || "COR couldn't finish that answer just now. Please send your question again." }]
         setMessages(final)
         await autoSaveHistory(final)
       } catch {
-        setMessages(prev => [...prev, { role: 'assistant', content: 'Error getting response.' }])
+        setMessages(prev => [...prev, { role: 'assistant', content: "COR couldn't finish that answer just now. Please send your question again." }])
       }
       setLoading(false)
       return
     }
 
     // If in extra equipment mode after case log
-    if (caseLogExtraMode) {
+    if (caseLogExtraMode && !todoAsk) {
       const text = input.trim().toLowerCase()
       if (text === 'done' || text === 'no' || text === 'none') {
         setInput('')
@@ -2032,7 +2037,7 @@ export default function Home() {
     }
 
     // If mid case-intake, feed each message back through extraction (supports brain-dumps & one-at-a-time).
-    if (caseLogging) {
+    if (caseLogging && !todoAsk) {
       const userMsg = input.trim()
       if (!userMsg) return
       setInput('')
@@ -2189,7 +2194,9 @@ export default function Home() {
         setMessages(finalMessages)
       } else {
         // taskCard = today's checklist → rendered as the tap-to-check card (app/components/TaskChecklist.tsx)
-        const assistantMsg = { role: 'assistant', content: data.answer, docs: data.usedDocs || [], ...(data.taskCard ? { taskCard: data.taskCard } : {}) }
+        // An empty reply (server error page, cut-off answer) shows a clear "try again" instead of a blank bubble
+        const answerText = data.answer || (data.taskCard ? '' : "COR couldn't finish that answer just now. Please send your question again.")
+        const assistantMsg = { role: 'assistant', content: answerText, docs: data.usedDocs || [], ...(data.taskCard ? { taskCard: data.taskCard } : {}) }
         finalMessages = [...updatedMessages, assistantMsg]
         setMessages(finalMessages)
       }
@@ -2199,11 +2206,11 @@ export default function Home() {
       notifyCORDone(data.answer || data.summary)
 
     } catch {
-      const errorMsg = { role: 'assistant', content: 'Error getting response.' }
+      const errorMsg = { role: 'assistant', content: "COR couldn't finish that answer just now. Please send your question again." }
       const finalMessages = [...updatedMessages, errorMsg]
       setMessages(finalMessages)
       await autoSaveHistory(finalMessages)
-      notifyCORDone('Error getting response.')
+      notifyCORDone("COR couldn't finish that answer just now. Please send your question again.")
     }
 
     setLoading(false)
@@ -4081,7 +4088,7 @@ export default function Home() {
                 {m.role === 'assistant' ? (() => {
                   // Daily checklist → tap-to-check card (also for checklist replies reopened from History)
                   if ((m as any).taskCard || ((m.content || '').includes('\u2063') && /today's checklist/.test(m.content || ''))) {
-                    return <TaskChecklist groupId={userGroupId} userId={user?.id} userEmail={user?.email} userName={displayName} initial={(m as any).taskCard || null} />
+                    return <TaskChecklist groupId={(m as any).taskCard?.groupId || userGroupId} userId={user?.id} userEmail={user?.email} userName={displayName} initial={(m as any).taskCard || null} />
                   }
                   const { text, sources } = parseSources(m.content)
                   return (

@@ -10,9 +10,10 @@
 // ("cart 2", "undo") is routed back here instead of to the clinical RAG pipeline.
 
 import Anthropic from '@anthropic-ai/sdk'
+import { isTodayListRequest } from './todoIntent'
 import {
   DEPT_TZ, localDate, localTime, addDays, zonedToUtc, normalizeCode, shortDay,
-  getTodayList, getChecklist, loadGroupState, markTasksDone, updateEquipment, undoLastCompletion, resolveName, canManageEquipment, INVENTORY,
+  getTodayList, getChecklist, loadGroupState, markTasksDone, updateEquipment, undoLastCompletion, resolveName, canManageEquipment, INVENTORY, resolveTaskGroup,
   formatEquipment, taskStatus, TaskSetupError, NOT_SET_UP, type GroupState, type EquipmentChange, type CardData,
 } from './dailyTasks'
 
@@ -24,6 +25,8 @@ const DONE_RE = /\b(done|did|finished|complete|completed|took out|taken out|empt
 const TASK_WORD_RE = /\b(7\s?(am|a\.m\.)|seven am|update|back-?up|stock|ecmos?|carts?|circuits?|qcs?|quality controls?|database|trash|garbage|pumps?|liver|neck cannula|bypass bag)\b/i
 const EQUIP_RE = /\b(expir\w*|exp|tags?|swap\w*|replaced|replacement|equipment (list|check)|lot number|inventory)\b/i
 const LIST_RE = /\b(to-?do|task list|checklist|due today|what'?s due|overdue|what'?s left|daily tasks|today'?s (list|tasks))\b/i
+// Looser "today" asks the exact patterns miss ("so what's on for us today at davis?") — Claude decides these
+const TODAY_HINT_RE = /\b(need to do|have to do|to ?-?do|tasks?|get done|on the list)\b[^.?!]{0,40}\btoday\b|\btoday'?s? (tasks?|list|to ?-?dos?|checklist|duties)\b/i
 const EXPORT_RE = /\b(export|download|excel|spreadsheet|xlsx)\b/i
 const EXPORT_WHAT_RE = /\b(checklist|daily log|log|tasks?|equipment|expirations?|list|sheet|workbook)\b/i
 export function isExportRequest(message: string): boolean {
@@ -45,25 +48,12 @@ export function looksLikeTaskMessage(message: string, messages: any[]): boolean 
   if (isTodayListRequest(m) || parseQuickDone(m) || isExportRequest(m)) return true
   if (lastAssistantWasTask(messages) && (m.length < 400 || EQUIP_RE.test(m))) return true
   return CODE_RE.test(m) || (DONE_RE.test(m) && TASK_WORD_RE.test(m)) || EQUIP_RE.test(m) || LIST_RE.test(m) || UNDO_RE.test(m)
+    || (m.length < 160 && TODAY_HINT_RE.test(m))
 }
 
 // ── 2. Fast paths ──────────────────────────────────────────────
-function clean(m: string): string {
-  return m.trim().replace(/^(hey|hi|ok|okay|yo)?\s*,?\s*(cor\b)?\s*[,:]?\s*/i, '').replace(/[?.!\s]+$/, '').toLowerCase()
-}
-
-/** "What do I need to do today?", "what's due", "today's tasks", "checklist", "to do list" … */
-export function isTodayListRequest(message: string): boolean {
-  const t = clean(message)
-  if (!t || t.length > 70) return false
-  return [
-    /^(what|wht)( else)? (do|should|have|must) (i|we) (need to |have to |got to |gotta )?(do|get done|take care of)( today| now| this morning| this shift| for today)?$/,
-    /^what (needs|has) to (be done|get done|happen)( today| now)?$/,
-    /^what('?s| is) (due|left|on the list|on my list|on the checklist|on deck|outstanding|overdue)( today| now| for today)?$/,
-    /^(show( me)?|give me|pull up|get|list)? ?(today'?s|the|my|our)? ?(daily )?(to ?-?do|task|tasks|checklist|list|duties)( list)?( for today| today)?$/,
-    /^(anything|what('?s| is)) (due|overdue|expiring)( today| now| soon)?$/,
-  ].some(r => r.test(t))
-}
+// "What do I need to do today?" detection lives in todoIntent.ts so the chat screen can use the same rules.
+export { isTodayListRequest }
 
 /** "D-03 done", "d3 and d5 done", "done W-01" → ['D-03', 'D-05']. Null if the message says anything else. */
 export function parseQuickDone(message: string): string[] | null {
@@ -208,7 +198,7 @@ export interface TaskMessageInput {
   anthropic: Anthropic
   message: string
   messages: any[]
-  groupId: string
+  groupId?: string | null  // the chat's active group; may be empty while it loads
   userId?: string | null
   userEmail?: string | null
 }
@@ -220,8 +210,21 @@ export interface TaskReply {
 
 /** Returns the reply, or null when the message isn't for the task assistant. */
 export async function handleTaskMessage(input: TaskMessageInput): Promise<TaskReply | null> {
-  const { anthropic, message, messages, groupId, userId, userEmail } = input
-  if (!groupId || !message || !looksLikeTaskMessage(message, messages)) return null
+  const { anthropic, message, messages, userId, userEmail } = input
+  if (!message || !looksLikeTaskMessage(message, messages)) return null
+  // A clear "what do I need to do today?" always gets a checklist: if the chat's group hasn't loaded yet, or the
+  // owner is viewing a hospital without one, use the person's department that has one.
+  const listAsk = isTodayListRequest(message) || isExportRequest(message)
+  let groupId = input.groupId ? String(input.groupId) : ''
+  let lookupFailed = false
+  if (listAsk || !groupId) {
+    try { groupId = (await resolveTaskGroup(groupId || null, { userId, email: userEmail })) || '' }
+    catch (e) { lookupFailed = true; console.error('[task assistant] group lookup', e) /* keep the chat's group */ }
+  }
+  if (!groupId) {
+    if (!listAsk) return null
+    return { text: `${lookupFailed ? "I couldn't load today's checklist just now. Please ask again in a moment." : NOT_SET_UP}${TASK_MARKER}` }
+  }
   const tag = (s: string): TaskReply => ({ text: `${s}${TASK_MARKER}` })
   const checklist = async (exportHint = false): Promise<TaskReply> => {
     const { card, text } = await getChecklist(groupId, { userId, email: userEmail })

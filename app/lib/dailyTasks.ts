@@ -768,6 +768,7 @@ export function buildEquipGroup(category: string, equipment: Equipment[], today:
   return { category, ...shown, showTag: kind.showTag || items.some(i => !!i.tag), items }
 }
 export interface CardData {
+  groupId?: string                  // the department this list belongs to — the card acts on it (it may not be the chat's active group)
   today: string
   dateLabel: string                 // 'Friday, Dec 11'
   daily: CardTask[]
@@ -866,10 +867,38 @@ export async function getChecklist(groupId: string, who: Who = {}, now = new Dat
   setupCheck(error)
   const itemChecks = !checksQ.error
   return {
-    card: buildCardData(list, (data || []) as any[], who.email, state.tasks.length > 0 || state.equipment.length > 0, state.equipment, manage,
-      (checksQ.data || []) as ItemCheck[], itemChecks),
+    card: { ...buildCardData(list, (data || []) as any[], who.email, state.tasks.length > 0 || state.equipment.length > 0, state.equipment, manage,
+      (checksQ.data || []) as ItemCheck[], itemChecks), groupId: String(groupId) },
     text,
   }
+}
+
+/**
+ * Which department's checklist a chat message is about. The chat's active group wins when it has a checklist.
+ * Otherwise (group still loading on the phone, or the owner is viewing a hospital without one) use the person's
+ * only department that has a checklist — e.g. UC Davis. Returns the active group unchanged when that's ambiguous.
+ */
+export async function resolveTaskGroup(groupId: string | null | undefined, who: Who): Promise<string | null> {
+  const active = groupId ? String(groupId) : null
+  if (!hasServiceKey) return active
+  const hasList = async (ids: string[]) => {
+    if (!ids.length) return [] as string[]
+    const { data, error } = await tasksDb.from('daily_tasks').select('group_id').in('group_id', ids).eq('active', true).limit(500)
+    if (error) throw new Error(`daily_tasks lookup: ${error.message}`)
+    return Array.from(new Set(((data || []) as any[]).map(r => String(r.group_id))))
+  }
+  if (active && (await hasList([active])).length) return active
+  let mine: string[] = []
+  if ((who.email || '').toLowerCase() === SUPER_OWNER) {
+    const { data, error } = await tasksDb.from('daily_tasks').select('group_id').eq('active', true).limit(500)
+    if (error) throw new Error(`daily_tasks lookup: ${error.message}`)
+    mine = Array.from(new Set(((data || []) as any[]).map(r => String(r.group_id))))
+  } else if (who.userId) {
+    const { data, error } = await tasksDb.from('group_members').select('group_id').eq('user_id', who.userId)
+    if (error) throw new Error(`group_members lookup: ${error.message}`)
+    mine = await hasList(((data || []) as any[]).map(r => String(r.group_id)))
+  }
+  return mine.length === 1 ? mine[0] : active
 }
 export async function getCardData(groupId: string, who: Who = {}, now = new Date()): Promise<CardData> {
   return (await getChecklist(groupId, who, now)).card

@@ -22,6 +22,7 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
 - app/api/daily-tasks/route.ts — Daily Task Assistant API (GET today's list; POST complete / equipment / undo)
 - app/lib/dailyTasks.ts — Daily Task Assistant: due/overdue rules, today's list, mark done, equipment updates
 - app/lib/taskAssistant.ts — Daily Task Assistant chat side: screens messages, fast paths, Claude tool calls
+- app/lib/todoIntent.ts — "What do I need to do today?" phrase matcher (no imports; used by page.tsx AND the server)
 - app/components/TaskChecklist.tsx — tap-to-check checklist card shown in chat for "What do I need to do today?"
 - app/lib/checklistExport.ts + app/api/daily-tasks/export/route.ts — Excel export of the checklist (exceljs)
 - supabase-daily-tasks.sql — tables + UC Davis task list for the Daily Task Assistant (run once in SQL Editor)
@@ -116,6 +117,15 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
   Due rules: daily = each day in weekdays; weekly = its day (done earlier that Mon–Sun week counts);
   quarterly = first full Mon–Sun week of Jan/Apr/Jul/Oct (done from the 1st counts). One completion clears a backlog.
   Branch sits in app/api/chat/route.ts before the free-tier check; non-task messages fall through untouched.
+  A to-do request (isTodayListRequest: handles "what I need to do today", voice "Core, …", "for the UC team", etc.)
+  ALWAYS gets the checklist: page.tsx skips WhatsApp mode and an open case log for it; the server runs it even with
+  whatsappMode; if the chat's group isn't loaded yet (or the owner is viewing a hospital without a checklist),
+  resolveTaskGroup picks the person's only department that has one; card.groupId tells the card which group to act on.
+  The task branch has a 30 s cap; failures/timeouts answer "I couldn't load today's checklist" instead of a RAG answer.
+- Chat reliability: Anthropic client timeout 100 s + 1 retry (Vercel kills functions at 300 s); a failed or empty
+  answer returns "COR couldn't finish that answer just now. Please send your question again." (never a blank bubble
+  or "No response"). Retrieval asks match_documents for 60 matches and the keyword pass for 100 rows, because both
+  search EVERY hospital's documents and are filtered to this group afterwards; failures log [retrieval].
 
 ## Environment Variables (in .env.local and Vercel)
 - NEXT_PUBLIC_SUPABASE_URL=https://sqnosvhrvctucmvrogev.supabase.co

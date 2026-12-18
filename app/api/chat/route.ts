@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js'
 import OpenAI from 'openai'
 import Anthropic from '@anthropic-ai/sdk'
 import { handleTaskMessage } from '../../lib/taskAssistant'
+import { isTodayListRequest } from '../../lib/todoIntent'
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -21,7 +22,10 @@ const FREE_DAILY_LIMIT = 10
 const SUPER_OWNER = 'cliftonmarschel@gmail.com'
 
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! })
-const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY! })
+// A stuck AI call must not hang the chat until Vercel kills it at 300 s (the phone then shows an error) —
+// give up after 100 s, retry once.
+const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY!, timeout: 100_000, maxRetries: 1 })
+const TRY_AGAIN = `COR couldn't finish that answer just now. Please send your question again.`
 
 export async function POST(req: NextRequest) {
   const { message, messages, saveMode, category, summaryToSave, userId, groupId, userEmail, caseLogMode, caseLogData, logbookFields, caseNotesFields, whatsappMode } = await req.json()
@@ -213,12 +217,29 @@ Return only the summary, no preamble.`
   // "What do I need to do today?", "D-03 done", "checked the carts", "ECMO 2 oxygenator swapped, tag 5520, exp 6/30/27".
   // Hospital groups only. Logic lives in app/lib/taskAssistant.ts + app/lib/dailyTasks.ts.
   // Anything that turns out not to be about the checklist returns null and falls through to normal chat.
-  if (groupId && !whatsappMode && !caseLogMode) {
+  // "What do I need to do today?" always gets the checklist — even in WhatsApp mode, and even if the phone
+  // hasn't loaded the group yet (handleTaskMessage finds the person's department).
+  const todoAsk = isTodayListRequest(message || '')
+  const CHECKLIST_DOWN = `I couldn't load today's checklist just now. Please ask again in a moment.`
+  if (!caseLogMode && (!whatsappMode || todoAsk)) {
+    const started = Date.now()
     try {
-      const taskReply = await handleTaskMessage({ anthropic, message, messages: messages || [], groupId, userId, userEmail })
-      // taskCard → the chat shows the tap-to-check checklist card instead of plain text
-      if (taskReply) return NextResponse.json({ answer: taskReply.text, usedDocs: [], taskCard: taskReply.card || null })
-    } catch (e) { console.error('[task assistant]', e) /* never block normal chat */ }
+      const taskReply = await Promise.race([
+        handleTaskMessage({ anthropic, message, messages: messages || [], groupId, userId, userEmail }),
+        new Promise<'timeout'>(r => setTimeout(() => r('timeout'), 30_000)),
+      ])
+      if (taskReply === 'timeout') {
+        console.error('[task assistant] timed out after 30 s', { groupId, todoAsk })
+        if (todoAsk) return NextResponse.json({ answer: CHECKLIST_DOWN, usedDocs: [] })
+      } else if (taskReply) {
+        if (todoAsk) console.log('[task assistant] checklist', { groupId: taskReply.card?.groupId || groupId || null, ms: Date.now() - started, card: !!taskReply.card })
+        // taskCard → the chat shows the tap-to-check checklist card instead of plain text
+        return NextResponse.json({ answer: taskReply.text, usedDocs: [], taskCard: taskReply.card || null })
+      }
+    } catch (e) {
+      console.error('[task assistant]', e) /* never block normal chat */
+      if (todoAsk) return NextResponse.json({ answer: CHECKLIST_DOWN, usedDocs: [] })
+    }
   }
 
   // ── FREE-TIER DAILY USAGE LIMIT ────────────────────────────
@@ -264,12 +285,17 @@ Return only the summary, no preamble.`
 - Attribute to who said it when useful ("Jordan mentioned…"). Keep answers clean with short bullets when listing.
 - Do NOT add a SOURCES line.
 ${chatText ? `TEAM WHATSAPP GROUP CHAT:\n${chatText}` : 'No WhatsApp chat has been uploaded for this hospital yet — tell the user to add one with the "Update WhatsApp chat" button in the Control Center.'}`
-    const wr = await anthropic.messages.create({
-      model: 'claude-sonnet-4-6', max_tokens: 1500, system,
-      messages: [...(messages || []).map((m: any) => ({ role: m.role, content: m.content })), { role: 'user', content: message }],
-    })
-    const wa = wr.content[0].type === 'text' ? wr.content[0].text : 'No response'
-    return NextResponse.json({ answer: wa, usedDocs: [] })
+    try {
+      const wr = await anthropic.messages.create({
+        model: 'claude-sonnet-4-6', max_tokens: 1500, system,
+        messages: [...(messages || []).map((m: any) => ({ role: m.role, content: m.content })), { role: 'user', content: message }],
+      })
+      const wa = wr.content.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('\n').trim()
+      return NextResponse.json({ answer: wa || TRY_AGAIN, usedDocs: [] })
+    } catch (e) {
+      console.error('[whatsapp mode]', e)
+      return NextResponse.json({ answer: TRY_AGAIN, usedDocs: [] })
+    }
   }
 
   // ── NORMAL CHAT ────────────────────────────────────────────
@@ -305,11 +331,14 @@ ${chatText ? `TEAM WHATSAPP GROUP CHAT:\n${chatText}` : 'No WhatsApp chat has be
     const wantsChat = /\b(whats?app|whats app|group chat|team chat|group message|group thread|the group chat|the chat)\b/i.test(`${message} ${retrievalQuery}`)
 
     // 1) Semantic search across all docs.
-    const { data: rawMatches } = await supabase.rpc('match_documents', {
+    // match_documents searches EVERY hospital's and user's documents (and private WhatsApp chats); most matches are
+    // filtered out below. With only 10, other hospitals' documents could crowd out this group's protocols entirely.
+    const { data: rawMatches, error: matchErr } = await supabase.rpc('match_documents', {
       query_embedding: embedding,
       match_threshold: 0.4,
-      match_count: 10,
+      match_count: 60,
     })
+    if (matchErr) console.error('[retrieval] match_documents', matchErr.message)
     const matches = rawMatches || []
     let semanticDocs: any[] = []
     if (matches.length > 0) {
@@ -350,7 +379,7 @@ ${chatText ? `TEAM WHATSAPP GROUP CHAT:\n${chatText}` : 'No WhatsApp chat has be
         .select('id, content, group_id, institution_id, archived, source_file, user_id')
         .in('category', ['Protocol', 'Policy', 'Equipment'])
         .or(orExpr)
-        .limit(20)
+        .limit(100) // across every hospital — filtered to this group below
       keywordDocs = (kw || []).filter(inGroup)
         .map((d: any) => ({ id: d.id, content: d.content, source_file: d.source_file, score: terms.filter((t: string) => (d.content || '').toLowerCase().includes(t)).length }))
         .sort((a: any, b: any) => b.score - a.score)
@@ -373,7 +402,7 @@ ${chatText ? `TEAM WHATSAPP GROUP CHAT:\n${chatText}` : 'No WhatsApp chat has be
       }).join('\n\n')
       usedDocs = Array.from(new Set(finalDocs.map((d: any) => d.source_file).filter((n: any) => n && n !== 'Manual Entry' && n !== '__folder__')))
     }
-  } catch { /* institutional search failure shouldn't block chat */ }
+  } catch (e) { console.error('[retrieval]', e) /* institutional search failure shouldn't block chat */ }
 
   // ALWAYS load taught rules (platform-global + this group's team rules) — these are explicit
   // corrections that must apply on every answer, not depend on fuzzy retrieval, and must override protocols.
@@ -444,7 +473,8 @@ ${institutionalContext}`
 ${userNotesContext}`
     : ''
 
-  const response = await anthropic.messages.create({
+  let response: Anthropic.Messages.Message
+  try { response = await anthropic.messages.create({
     model: 'claude-sonnet-4-6',
     max_tokens: 2048,
     system: `You are COR, the world's most knowledgeable cardiovascular perfusion AI assistant. You have deep expertise across all aspects of perfusion science, clinical practice, and patient care — equivalent to a seasoned perfusionist with decades of experience and academic knowledge.
@@ -522,7 +552,12 @@ Only use these tags when the user is clearly reporting a real change, NOT when t
     ]
   })
 
-  let answer = response.content[0].type === 'text' ? response.content[0].text : 'No response'
+  } catch (e) {
+    console.error('[chat] answer failed', e)
+    return NextResponse.json({ answer: TRY_AGAIN, usedDocs })
+  }
+
+  let answer = response.content.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('\n').trim() || TRY_AGAIN
 
   // Check for protocol/policy update tags and auto-save
   const protocolMatch = answer.match(/\[PROTOCOL_UPDATE:\s*(.+?)\]/)
