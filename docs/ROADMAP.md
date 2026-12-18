@@ -28,6 +28,13 @@ Last updated: 2026-12-18
 
 ## P0 — Safety and security (before onboarding more hospitals)
 
+- [ ] **Answer check (Safety check 1)** — branch `safety/answer-check`: quoted source line + number check + label
+      check on every answer that uses document numbers; withheld answers are filed as Reports. Merge after preview test.
+- [ ] **Upload check (Safety check 2)**: read PDF/Word/image pages as images, rewrite tables as labeled rows, flag
+      duplicate headers, overlapping or gapped ranges and row/column mismatches; admin approves before a document is
+      searchable. (Cause of the Dec 18 cannula incident: `unpdf` flattens tables and drops empty cells.)
+- [ ] **Add `/api/document` (and the other read routes) to the caller check below**, and serve original files through
+      signed links instead of public ones.
 - [ ] **Verify the caller on the server for every owner/admin action.** These routes decide who the caller is from an
       email sent in the request body or query string, which anyone can type:
       `/api/teach` (global taught rules — injected as authoritative corrections into every hospital's answers),

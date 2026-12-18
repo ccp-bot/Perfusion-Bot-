@@ -16,6 +16,12 @@ Add new entries at the top of the right section: date — decision — why.
 
 ## Retrieval and answers
 
+- **Answer check before any number is shown** (Dec 18): after COR gave the chest column of a pediatric ECMO chart as
+  "femoral" cannulas (a flattened PDF table), every number taken from the knowledge base must come with a word-for-word
+  QUOTE from a retrieved chunk; code checks the quote and the numbers, and a second Claude pass checks each value sits
+  under the same label (femoral/central, arterial/venous, BSA band). Fail → the answer is withheld, the document text is
+  shown and a Report is filed. Chosen over trusting retrieval alone because hospitals will upload documents the owner
+  never reviews. `app/lib/answerCheck.ts`.
 - **Retrieval before generation** — what gets pulled is the highest-leverage control (pull the right chart before the case).
 - **Hybrid search** (Jun 17): semantic + keyword pass, so a named protocol (e.g. a surgeon's name) always surfaces.
   Match threshold lowered 0.65 → 0.4 (Jun 16) because relevant protocols were being dropped on normal phrasing.

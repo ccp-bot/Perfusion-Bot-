@@ -2196,7 +2196,8 @@ export default function Home() {
         // taskCard = today's checklist → rendered as the tap-to-check card (app/components/TaskChecklist.tsx)
         // An empty reply (server error page, cut-off answer) shows a clear "try again" instead of a blank bubble
         const answerText = data.answer || (data.taskCard ? '' : "COR couldn't finish that answer just now. Please send your question again.")
-        const assistantMsg = { role: 'assistant', content: answerText, docs: data.usedDocs || [], ...(data.taskCard ? { taskCard: data.taskCard } : {}) }
+        // quotes/check = the answer check (app/lib/answerCheck.ts): the exact document lines behind any numbers
+        const assistantMsg = { role: 'assistant', content: answerText, docs: data.usedDocs || [], quotes: data.sourceQuotes || [], check: data.answerCheck || null, ...(data.taskCard ? { taskCard: data.taskCard } : {}) }
         finalMessages = [...updatedMessages, assistantMsg]
         setMessages(finalMessages)
       }
@@ -4094,6 +4095,27 @@ export default function Home() {
                   return (
                     <>
                       <div style={{ whiteSpace: 'normal' }}>{renderRich(text)}</div>
+                      {(() => {
+                        // Answer check: the exact document lines behind the numbers in this answer
+                        const quotes: { text: string; doc: string | null }[] = (m as any).quotes || []
+                        const check: string | null = (m as any).check || null
+                        if (quotes.length === 0 && check !== 'unchecked') return null
+                        const label = check === 'verified' ? '\u2713 Checked against the document'
+                          : check === 'unchecked' ? '\u26A0 Not double-checked \u2014 confirm in the document'
+                          : check === 'blocked' ? 'Exact text from the document'
+                          : 'From the document'
+                        const accent = check === 'verified' ? '#22c55e' : check === 'not_needed' ? '#64748b' : '#f59e0b'
+                        return (
+                          <div style={{ marginTop: '0.6rem', padding: '0.5rem 0.7rem', borderLeft: `3px solid ${accent}`, background: 'rgba(255,255,255,0.03)', borderRadius: '6px', whiteSpace: 'normal' }}>
+                            <div style={{ fontSize: '0.66rem', color: accent, marginBottom: '0.3rem', fontWeight: 600, letterSpacing: '0.02em' }}>{label}</div>
+                            {quotes.map((q, qi) => (
+                              <div key={qi} style={{ fontSize: '0.78rem', color: '#cbd5e1', lineHeight: 1.5, marginTop: qi ? '0.35rem' : 0 }}>
+                                &ldquo;{q.text}&rdquo;{q.doc ? <span style={{ color: '#6b7280' }}> &mdash; {String(q.doc).replace(/\.[a-z0-9]+$/i, '')}</span> : null}
+                              </div>
+                            ))}
+                          </div>
+                        )
+                      })()}
                       {(() => {
                         const docs: string[] = (m as any).docs || []
                         // COR's cited references, minus the ones that are actually the retrieved files (shown as file chips)

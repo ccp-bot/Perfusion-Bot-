@@ -1,0 +1,215 @@
+// COR answer check — Safety check 1 (Dec 2026).
+//
+// Why: on Dec 15–18 COR answered "1.62 BSA, what fem cannulas" with the CHEST column of a pediatric ECMO chart
+// (20 Fr Edwards / 29/29/29). The PDF table had been flattened into one run of words, so the model guessed which
+// value belonged to which column. The numbers were in the document — just not on a femoral line.
+//
+// What it does, for any answer that gives numbers from the knowledge base:
+//   1. The model must copy the supporting text word-for-word into QUOTE: lines (see the chat system prompt).
+//   2. Code checks each quote really is in a retrieved document, and that every number in the answer is in a quote.
+//   3. A second Claude pass checks each value sits under the SAME label in the quote (femoral vs central,
+//      arterial vs venous, weight/BSA band, drug, device). A quote without clear labels fails.
+// If 2 or 3 fails, the answer is withheld: the user sees the exact document text instead, and a Report is filed.
+// The verified quotes are shown under every answer so a perfusionist can see where each number came from.
+
+import Anthropic from '@anthropic-ai/sdk'
+
+export type CheckSource = { name: string; content: string }
+export type SourceQuote = { text: string; doc: string | null }
+export type AnswerCheckStatus = 'not_needed' | 'verified' | 'blocked' | 'unchecked'
+export type AnswerCheck = { status: AnswerCheckStatus; quotes: SourceQuote[]; problems: string[] }
+
+// Normalize text so a faithful quote matches the document despite curly quotes, dashes, spacing or bold marks.
+export function norm(s: string): string {
+  return (s || '')
+    .toLowerCase()
+    .replace(/\*\*|__|`/g, '')
+    .replace(/[\u201C\u201D\u2033\u201E]/g, '"')
+    .replace(/[\u2018\u2019\u2032]/g, "'")
+    .replace(/[\u2013\u2014\u2212\u2010\u2011]/g, '-')
+    .replace(/\u2026/g, '...')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*-\s*/g, '-')
+    .trim()
+}
+
+// Pull QUOTE: lines out of the model's answer. Returns the answer without them, and the quotes.
+export function splitQuotes(answer: string): { body: string; quotes: string[] } {
+  const keep: string[] = []
+  const quotes: string[] = []
+  for (const line of (answer || '').split('\n')) {
+    const bare = line.replace(/^[\s>*\u2022-]+/, '').replace(/\*\*/g, '')
+    const m = bare.match(/^QUOTE\s*:\s*(.+)$/i)
+    if (m) {
+      let q = m[1].trim()
+      if (/^["\u201C]/.test(q) && /["\u201D]$/.test(q) && q.length > 2) q = q.slice(1, -1).trim()
+      if (q) quotes.push(q)
+    } else {
+      keep.push(line)
+    }
+  }
+  return { body: keep.join('\n').replace(/\n{3,}/g, '\n\n').trim(), quotes }
+}
+
+// Every number in a piece of text: 18, 3/8, 29/29/29, 1.62, 0.035 …
+export function numberTokens(s: string): string[] {
+  const t = norm(s).replace(/(\d),(\d{3})\b/g, '$1$2')
+  const found = t.match(/\d+(?:\.\d+)?(?:\s*\/\s*\d+(?:\.\d+)?)*/g) || []
+  return Array.from(new Set(found.map(x => x.replace(/\s+/g, ''))))
+}
+
+// The most text a quote may silently skip between two of its pieces. Enough to drop a sentence or two inside one
+// table row or paragraph ("Neck arterial 18 Fr Fem-Flex."), not enough to stitch two different rows together.
+const MAX_SKIP = 200
+
+// Do the pieces appear in this text, in order, each starting within MAX_SKIP characters of the previous one?
+function inOrderNearby(hay: string, pieces: string[]): boolean {
+  let start = hay.indexOf(pieces[0])
+  while (start !== -1) {
+    let pos = start + pieces[0].length
+    let ok = true
+    for (let i = 1; i < pieces.length; i++) {
+      const next = hay.indexOf(pieces[i], pos)
+      if (next === -1 || next - pos > MAX_SKIP) { ok = false; break }
+      pos = next + pieces[i].length
+    }
+    if (ok) return true
+    start = hay.indexOf(pieces[0], start + 1)
+  }
+  return false
+}
+
+// Which document (if any) contains this quote. The quote is split into pieces at "...", and after each sentence,
+// colon or semicolon; every piece must be copied exactly, in order, close together, inside ONE paragraph (or table
+// row) of one document. So a quote may leave out a sentence (models often do, without marking it) but cannot
+// combine text from different rows or paragraphs.
+export function locateQuote(quote: string, sources: CheckSource[]): string | null {
+  const parts = norm(quote)
+    .split(/\[?\.\.\.\]?|(?<=[.:;])\s+/)
+    .map(p => p.trim().replace(/^[.,;:\s]+|[.,;:\s]+$/g, ''))
+    .filter(p => p.length >= 3)
+  if (parts.length === 0) return null
+  for (const s of sources) {
+    const paragraphs = (s.content || '').split(/\n\s*\n/).map(norm)
+    if (paragraphs.some(p => inOrderNearby(p, parts))) return s.name
+  }
+  return null
+}
+
+// The part of the answer that claims to come from the knowledge base (before any general-practice supplement).
+function knowledgeBasePart(body: string): string {
+  const noSources = body.replace(/^\s*SOURCES?\s*:.*$/gim, '')
+  const cut = noSources.search(/to supplement|\(general practice\)|general practice\s*\)?\s*:|general guidance\s*:/i)
+  return cut > 0 ? noSources.slice(0, cut) : noSources
+}
+
+function baseName(n: string) { return n.toLowerCase().replace(/\.[a-z0-9]+$/i, '').trim() }
+
+// Deterministic part of the check (no AI call). Exported so it can be tested on its own.
+export function precheck(args: { body: string; quotes: string[]; question: string; sources: CheckSource[]; docNames: string[] }):
+  { needed: boolean; located: SourceQuote[]; problems: string[]; kbPart: string } {
+  const { body, quotes, question, sources, docNames } = args
+  const located: SourceQuote[] = quotes.map(text => ({ text, doc: locateQuote(text, sources) }))
+  const kbPart = knowledgeBasePart(body)
+  const opening = body.slice(0, 300)
+  const saysNoKB = /i don'?t have (an? )?(institutional|saved)|no (relevant )?(institutional|saved) (protocol|document|guidance)/i.test(opening)
+  const attributes = /\b(per the|from the|according to|knowledge base|the .{0,60} (document|chart|protocol|guide))\b/i.test(kbPart)
+    || docNames.some(n => { const b = baseName(n); return b.length > 2 && kbPart.toLowerCase().includes(b) })
+  const skip = new Set<string>([...numberTokens(question), ...docNames.flatMap(n => numberTokens(n))])
+  const nums = numberTokens(kbPart).filter(t => !skip.has(t))
+  const needed = sources.length > 0 && !saysNoKB && attributes && nums.length > 0
+  const problems: string[] = []
+  if (!needed) return { needed, located, problems, kbPart }
+
+  const good = located.filter(q => q.doc)
+  if (quotes.length === 0) problems.push('COR gave numbers from your documents without showing the line they came from.')
+  for (const q of located) if (!q.doc) problems.push(`A line COR quoted was not found word-for-word in the document ("${q.text.slice(0, 120)}").`)
+  const quoteNums = new Set(good.flatMap(q => numberTokens(q.text)))
+  const missing = nums.filter(t => !quoteNums.has(t))
+  if (missing.length > 0) problems.push(`These numbers are not in the quoted document text: ${missing.join(', ')}.`)
+  return { needed, located, problems, kbPart }
+}
+
+// AI part of the check: does each value sit under the same label in the quote as in the answer?
+async function verifyLabels(anthropic: Anthropic, question: string, kbPart: string, quotes: SourceQuote[]):
+  Promise<{ pass: boolean; problems: string[] } | null> {
+  const quoteList = quotes.map((q, i) => `QUOTE ${i + 1} (from ${q.doc}): ${q.text}`).join('\n')
+  const prompt = `You check a perfusion AI's answer against the exact document text it quoted. Use ONLY the quotes. No outside knowledge.
+
+USER QUESTION:
+${question}
+
+ANSWER (the part taken from the documents):
+${kbPart.trim()}
+
+QUOTES (copied word-for-word from the documents):
+${quoteList}
+
+For EVERY value in the answer (cannula size, dose, flow, pressure, temperature, time, range, connector, etc.), check that a quote states that same value for the same thing the answer attaches it to — e.g. femoral vs central (chest) vs neck, arterial vs venous, the patient weight/BSA range, the drug, the device, the setting (ECMO vs CPB, adult vs pediatric).
+FAIL if any of these is true:
+- a quote has the value but not the labels needed to tie it to what the answer says it is (for example a row of numbers with no column labels on it);
+- the labels in the quote are repeated, missing or contradictory, so the value could belong to more than one thing;
+- the answer attaches a value to a different label, range or setting than the quote does;
+- the answer presents something as applying to the user's situation when the quote is clearly for a different setting, and the answer does not say so.
+PASS only if every value is clearly and unambiguously supported.
+
+Reply with JSON only, no other text: {"pass": true or false, "problems": ["short plain-English reason", ...]}`
+  try {
+    const res = await anthropic.messages.create({
+      model: 'claude-sonnet-4-6',
+      max_tokens: 400,
+      messages: [{ role: 'user', content: prompt }],
+    }, { timeout: 30_000, maxRetries: 0 })
+    const text = res.content.flatMap(b => (b.type === 'text' ? [b.text] : [])).join('')
+    const json = text.match(/\{[\s\S]*\}/)
+    if (!json) return null
+    const parsed = JSON.parse(json[0])
+    if (typeof parsed.pass !== 'boolean') return null
+    const problems = Array.isArray(parsed.problems) ? (parsed.problems as unknown[]).map(p => String(p)).filter(Boolean).slice(0, 5) : []
+    return { pass: parsed.pass, problems }
+  } catch (e) {
+    console.error('[answer check] verifier failed', e)
+    return null
+  }
+}
+
+export async function checkAnswer(args: {
+  anthropic: Anthropic
+  answerWithQuotes: string
+  question: string
+  sources: CheckSource[]
+  docNames: string[]
+}): Promise<{ body: string; check: AnswerCheck }> {
+  const { body, quotes } = splitQuotes(args.answerWithQuotes)
+  const pre = precheck({ body, quotes, question: args.question, sources: args.sources, docNames: args.docNames })
+  const shown = pre.located.filter(q => q.doc)
+  if (!pre.needed) return { body, check: { status: 'not_needed', quotes: shown, problems: [] } }
+  if (pre.problems.length > 0) return { body, check: { status: 'blocked', quotes: shown, problems: pre.problems } }
+
+  const v = await verifyLabels(args.anthropic, args.question, pre.kbPart, shown)
+  if (!v) return { body, check: { status: 'unchecked', quotes: shown, problems: [] } }
+  if (!v.pass) {
+    const problems = v.problems.length > 0 ? v.problems : ['The quoted document text does not clearly tie these values to what you asked.']
+    return { body, check: { status: 'blocked', quotes: shown, problems } }
+  }
+  return { body, check: { status: 'verified', quotes: shown, problems: [] } }
+}
+
+// What the user sees instead of a withheld answer.
+export function blockedMessage(check: AnswerCheck, docNames: string[]): string {
+  // Name only the documents the numbers were quoted from; fall back to everything retrieved.
+  const quoted = Array.from(new Set(check.quotes.map(q => q.doc).filter((d): d is string => !!d)))
+  const names = (quoted.length > 0 ? quoted : docNames).map(d => d.replace(/\.[a-z0-9]+$/i, ''))
+  const where = names.length ? ` (${names.join(', ')})` : ''
+  const lines = [
+    `I found information on this in your knowledge base${where}, but I couldn't confirm that the numbers line up with what you asked, so I'm not giving you a value.`,
+    '',
+    `**Why:** ${check.problems.join(' ')}`,
+    '',
+    check.quotes.length > 0
+      ? 'Please check the original document. The exact text I found is shown below.'
+      : 'Please open the original document from the sources below and check it directly.',
+    'This answer was sent to the COR team for review.',
+  ]
+  return lines.join('\n')
+}
