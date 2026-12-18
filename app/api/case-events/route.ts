@@ -1,19 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { getCaller, serverDb as supabase, unauthorized, forbidden } from '../../lib/auth'
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
 
 // GET /api/case-events?caseId=xxx&userId=yyy
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const caseId = searchParams.get('caseId')
-  const userId = searchParams.get('userId')
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
 
-  if (!caseId || !userId) {
-    return NextResponse.json({ error: 'Missing caseId or userId' }, { status: 400 })
+  if (!caseId) {
+    return NextResponse.json({ error: 'Missing caseId' }, { status: 400 })
   }
 
   const { data, error } = await supabase
@@ -30,11 +28,18 @@ export async function GET(req: NextRequest) {
 // POST /api/case-events — create event
 export async function POST(req: NextRequest) {
   const body = await req.json()
-  const { caseId, userId, eventType, label, details, eventTime } = body
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
+  const { caseId, eventType, label, details, eventTime } = body
 
-  if (!caseId || !userId || !eventType) {
+  if (!caseId || !eventType) {
     return NextResponse.json({ error: 'Missing required fields' }, { status: 400 })
   }
+
+  // The case must be the caller's own.
+  const { data: own } = await supabase.from('cases').select('id').eq('id', caseId).eq('user_id', userId).maybeSingle()
+  if (!own) return forbidden('Not your case')
 
   const payload = {
     case_id: caseId,
@@ -58,9 +63,12 @@ export async function POST(req: NextRequest) {
 // PATCH /api/case-events — update an event (e.g. add/change its note)
 export async function PATCH(req: NextRequest) {
   const body = await req.json()
-  const { id, userId, note, details, label, eventTime } = body
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
+  const { id, note, details, label, eventTime } = body
 
-  if (!id || !userId) return NextResponse.json({ error: 'Missing id or userId' }, { status: 400 })
+  if (!id) return NextResponse.json({ error: 'Missing id or userId' }, { status: 400 })
 
   // Fetch current event so we can merge details
   const { data: current, error: fetchErr } = await supabase
@@ -96,9 +104,11 @@ export async function PATCH(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const id = searchParams.get('id')
-  const userId = searchParams.get('userId')
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
 
-  if (!id || !userId) return NextResponse.json({ error: 'Missing id or userId' }, { status: 400 })
+  if (!id) return NextResponse.json({ error: 'Missing id or userId' }, { status: 400 })
 
   const { error } = await supabase
     .from('case_events')

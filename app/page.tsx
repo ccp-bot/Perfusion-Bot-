@@ -6,6 +6,7 @@ import CorThinking from './CorThinking'
 import TaskChecklist from './components/TaskChecklist'
 import { isTodayListRequest } from './lib/todoIntent'
 import { isAndroidApp, shareFileAndroid, shareUrlAndroid, printHtmlAndroid } from './lib/nativeFile'
+import { openApiDownload } from './lib/apiDownload'
 
 const CATEGORIES = ['Protocol', 'Case Notes', 'Equipment', 'Policy', 'Logbook', 'Checklists', 'Charting']
 const SUPER_OWNER_EMAIL = 'cliftonmarschel@gmail.com'
@@ -1348,7 +1349,7 @@ export default function Home() {
     if (isAndroidApp()) {
       shareUrlAndroid(`/api/export?${params.toString()}`, `${(activePanel || 'COR').replace(/\s+/g, '_')}_Export.xlsx`).catch((e: any) => alert(e?.message || "Couldn't export. Try again."))
     } else {
-      window.open(`/api/export?${params.toString()}`, '_blank')
+      openApiDownload(`/api/export?${params.toString()}`)
     }
     setExportModal(null)
   }
@@ -2082,7 +2083,7 @@ export default function Home() {
         setMessages(prev => [...prev, { role: 'assistant', content: `Here's your ${category} as Excel. Pick where to save or send it.` }])
         return
       }
-      window.open(`/api/export?${params.toString()}`, '_blank')
+      openApiDownload(`/api/export?${params.toString()}`)
       setMessages(prev => [...prev, { role: 'assistant', content: `Downloading ${category} as Excel. Check your downloads folder.` }])
       return
     }
@@ -3518,7 +3519,7 @@ export default function Home() {
                           </div>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', alignItems: 'flex-end', flexShrink: 0 }}>
                             <button
-                              onClick={() => { if (isAndroidApp()) shareUrlAndroid(`/api/checklists/download?id=${file.id}`, file.file_name || 'checklist').catch((e: any) => alert(e?.message || "Couldn't open the file.")); else window.open(`/api/checklists/download?id=${file.id}`, '_blank') }}
+                              onClick={() => { if (isAndroidApp()) shareUrlAndroid(`/api/checklists/download?id=${file.id}`, file.file_name || 'checklist').catch((e: any) => alert(e?.message || "Couldn't open the file.")); else openApiDownload(`/api/checklists/download?id=${file.id}`) }}
                               style={{ padding: '0.3rem 0.7rem', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)', color: '#94a3b8', fontSize: '0.7rem', cursor: 'pointer' }}
                             >Open</button>
                             {isAdmin && (

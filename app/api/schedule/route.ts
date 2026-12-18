@@ -1,10 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { getCaller, getGroupRole, isManager, serverDb as supabase, unauthorized, forbidden } from '../../lib/auth'
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
 
 // GET /api/schedule?groupId=xxx&weekStart=yyyy-mm-dd — get schedule for a week
 export async function GET(req: NextRequest) {
@@ -14,6 +10,9 @@ export async function GET(req: NextRequest) {
   const getShiftTypes = searchParams.get('shiftTypes')
 
   if (!groupId) return NextResponse.json({ error: 'Missing groupId' }, { status: 400 })
+  const caller = await getCaller(req)
+  if (!caller) return unauthorized()
+  if (!(await getGroupRole(caller, groupId))) return forbidden('Not a member of this group')
 
   // Return shift types if requested
   if (getShiftTypes === 'true') {
@@ -51,13 +50,17 @@ export async function GET(req: NextRequest) {
 
 // POST /api/schedule — set a schedule entry (Admin/Owner only)
 export async function POST(req: NextRequest) {
-  const { groupId, userId, userEmail, date, shiftType, userRole, action, shiftTypeName, shiftTypeColor, sortOrder, setWeeks } = await req.json()
+  // userId / userEmail here name the STAFF MEMBER being scheduled; the caller comes from the session token.
+  const { groupId, userId, userEmail, date, shiftType, action, shiftTypeName, shiftTypeColor, sortOrder, setWeeks } = await req.json()
 
   if (!groupId) return NextResponse.json({ error: 'Missing fields' }, { status: 400 })
+  const caller = await getCaller(req)
+  if (!caller) return unauthorized()
+  const manager = isManager(await getGroupRole(caller, groupId))
 
   // Manage shift types
   if (action === 'add_shift_type') {
-    if (userRole !== 'owner' && userRole !== 'admin') return NextResponse.json({ error: 'Unauthorized' }, { status: 403 })
+    if (!manager) return NextResponse.json({ error: 'Unauthorized' }, { status: 403 })
     const { error } = await supabase.from('shift_types').insert({
       group_id: groupId,
       name: shiftTypeName,
@@ -69,14 +72,14 @@ export async function POST(req: NextRequest) {
   }
 
   if (action === 'delete_shift_type') {
-    if (userRole !== 'owner' && userRole !== 'admin') return NextResponse.json({ error: 'Unauthorized' }, { status: 403 })
-    const { error } = await supabase.from('shift_types').delete().eq('id', shiftTypeName)
+    if (!manager) return NextResponse.json({ error: 'Unauthorized' }, { status: 403 })
+    const { error } = await supabase.from('shift_types').delete().eq('id', shiftTypeName).eq('group_id', groupId)
     if (error) return NextResponse.json({ error: error.message }, { status: 500 })
     return NextResponse.json({ success: true })
   }
 
   if (action === 'save_shift_configs') {
-    if (userRole !== 'owner' && userRole !== 'admin') return NextResponse.json({ error: 'Unauthorized' }, { status: 403 })
+    if (!manager) return NextResponse.json({ error: 'Unauthorized' }, { status: 403 })
     // shiftTypeName is reused to pass configs object: { [shiftName]: { eligible, perDay, rules } }
     // shiftTypeColor is reused to pass generalRules string
     const configs = shiftTypeName as any
@@ -100,7 +103,7 @@ export async function POST(req: NextRequest) {
   }
 
   // Set schedule entry
-  if (userRole !== 'owner' && userRole !== 'admin') return NextResponse.json({ error: 'Unauthorized' }, { status: 403 })
+  if (!manager) return NextResponse.json({ error: 'Unauthorized' }, { status: 403 })
   if ((!userId && !userEmail) || !date) return NextResponse.json({ error: 'Missing fields' }, { status: 400 })
 
   // Upsert — match by email (user_id may be NULL)

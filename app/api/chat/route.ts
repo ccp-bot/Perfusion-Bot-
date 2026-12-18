@@ -1,23 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
 import OpenAI from 'openai'
 import Anthropic from '@anthropic-ai/sdk'
 import { handleTaskMessage } from '../../lib/taskAssistant'
 import { isTodayListRequest } from '../../lib/todoIntent'
 import { checkAnswer, blockedMessage, type CheckSource } from '../../lib/answerCheck'
-import { getCaller, getGroupRole, isManager, unauthorized } from '../../lib/auth'
+import { getCaller, getGroupRole, isManager, serverDb, unauthorized } from '../../lib/auth'
+import { notifyGroup } from '../../lib/notify'
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
-
-// Admin client (service role) for the usage-tracking table.
-const admin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-  { auth: { autoRefreshToken: false, persistSession: false } }
-)
+// Service-role client for every read and write (the tables are locked to the server — see supabase-lockdown.sql).
+const supabase = serverDb
+const admin = serverDb
 
 // Free (Tier 1) users get this many questions per day. Hospital users + owner are unlimited.
 const FREE_DAILY_LIMIT = 10
@@ -65,19 +57,13 @@ export async function POST(req: NextRequest) {
 
     // Notify group members for Protocol and Policy saves
     if (groupId && (category === 'Protocol' || category === 'Policy')) {
-      const origin = req.headers.get('origin') || req.headers.get('host') || ''
-      const baseUrl = origin.startsWith('http') ? origin : `https://${origin}`
       try {
-        await fetch(`${baseUrl}/api/notifications`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            groupId,
-            category,
-            message: `New ${category} entry added: ${summaryToSave.slice(0, 80)}...`,
-            createdByEmail: userEmail,
-            createdByUserId: userId,
-          })
+        await notifyGroup({
+          groupId,
+          category,
+          message: `New ${category} entry added: ${summaryToSave.slice(0, 80)}...`,
+          createdByEmail: userEmail,
+          createdByUserId: userId,
         })
       } catch { /* notification failure shouldn't block save */ }
     }
@@ -594,7 +580,8 @@ Only use these tags when the user is clearly reporting a real change, NOT when t
   const updateMatch = protocolMatch || policyMatch
   const updateCategory = protocolMatch ? 'Protocol' : policyMatch ? 'Policy' : null
 
-  if (updateMatch && updateCategory && groupId) {
+  // Only an owner/admin's conversation can change the hospital's shared Protocol/Policy.
+  if (updateMatch && updateCategory && groupId && isManager(groupRole)) {
     const updateSummary = updateMatch[1].trim()
 
     // Save to knowledge base
@@ -614,19 +601,13 @@ Only use these tags when the user is clearly reporting a real change, NOT when t
     })
 
     // Notify group members
-    const origin = req.headers.get('origin') || req.headers.get('host') || ''
-    const baseUrl = origin.startsWith('http') ? origin : `https://${origin}`
     try {
-      await fetch(`${baseUrl}/api/notifications`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          groupId,
-          category: updateCategory,
-          message: updateSummary,
-          createdByEmail: userEmail,
-          createdByUserId: userId,
-        })
+      await notifyGroup({
+        groupId,
+        category: updateCategory,
+        message: updateSummary,
+        createdByEmail: userEmail,
+        createdByUserId: userId,
       })
     } catch { /* notification failure shouldn't block response */ }
 

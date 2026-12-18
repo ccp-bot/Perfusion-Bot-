@@ -1,17 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { getCaller, getGroupRole, serverDb as supabase, unauthorized, forbidden } from '../../lib/auth'
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
 
 // GET /api/profile?userId=xxx — get user profile
 export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url)
-  const userId = searchParams.get('userId')
-
-  if (!userId) return NextResponse.json({ error: 'Missing userId' }, { status: 400 })
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
 
   const { data } = await supabase
     .from('profiles')
@@ -24,9 +19,13 @@ export async function GET(req: NextRequest) {
 
 // POST /api/profile — create or update profile
 export async function POST(req: NextRequest) {
-  const { userId, email, displayName } = await req.json()
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
+  const email = caller.email
+  const { displayName } = await req.json()
 
-  if (!userId || !displayName) return NextResponse.json({ error: 'Missing fields' }, { status: 400 })
+  if (!displayName) return NextResponse.json({ error: 'Missing fields' }, { status: 400 })
 
   const { data: existing } = await supabase
     .from('profiles')
@@ -52,9 +51,12 @@ export async function POST(req: NextRequest) {
 
 // GET /api/profile?groupId=xxx&all=true — get all profiles for a group's members
 export async function PUT(req: NextRequest) {
+  const caller = await getCaller(req)
+  if (!caller) return unauthorized()
   const { groupId } = await req.json()
 
   if (!groupId) return NextResponse.json({ profiles: {} })
+  if (!(await getGroupRole(caller, groupId))) return forbidden('Not a member of this group')
 
   // Get group members
   const { data: members } = await supabase

@@ -1,10 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { getCaller, getGroupRole, isManager, serverDb as supabase, unauthorized, forbidden } from '../../lib/auth'
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
 
 const DEFAULT_CASE_TYPES = ['AVR', 'MVR', 'CABG', 'Type-A', 'Peds']
 
@@ -14,6 +10,9 @@ export async function GET(req: NextRequest) {
   const groupId = searchParams.get('groupId')
 
   if (!groupId) return NextResponse.json({ mappings: [], caseTypes: DEFAULT_CASE_TYPES })
+  const caller = await getCaller(req)
+  if (!caller) return unauthorized()
+  if (!(await getGroupRole(caller, groupId))) return forbidden('Not a member of this group')
 
   const { data } = await supabase
     .from('case_equipment')
@@ -25,10 +24,13 @@ export async function GET(req: NextRequest) {
 
 // POST /api/case-equipment — set equipment list for a case type
 export async function POST(req: NextRequest) {
-  const { groupId, caseType, items, userId, userRole } = await req.json()
+  const caller = await getCaller(req)
+  if (!caller) return unauthorized()
+  const userId = caller.id
+  const { groupId, caseType, items } = await req.json()
 
   if (!groupId || !caseType || !items) return NextResponse.json({ error: 'Missing fields' }, { status: 400 })
-  if (userRole !== 'owner' && userRole !== 'admin') {
+  if (!isManager(await getGroupRole(caller, groupId))) {
     return NextResponse.json({ error: 'Only owners and admins can edit case equipment' }, { status: 403 })
   }
 

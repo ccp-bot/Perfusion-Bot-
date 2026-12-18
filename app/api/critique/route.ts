@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { getCaller, unauthorized } from '../../lib/auth'
 import Anthropic from '@anthropic-ai/sdk'
 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY! })
@@ -6,6 +7,8 @@ const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY! })
 // POST /api/critique — COR reviews its own answer and suggests what a perfusionist
 // might flag as wrong, so the user can tap-to-fill a report.
 export async function POST(req: NextRequest) {
+  // Signed-in users only (each call costs money).
+  if (!(await getCaller(req))) return unauthorized()
   const { question, answer } = await req.json()
   if (!answer?.trim()) return NextResponse.json({ suggestions: [] })
 

@@ -1,16 +1,11 @@
-import { createClient } from '@supabase/supabase-js'
 import { NextRequest, NextResponse } from 'next/server'
+import { getCaller, serverDb as supabase, unauthorized } from '../../lib/auth'
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
 
 export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url)
-  const userId = searchParams.get('userId')
-
-  if (!userId) return NextResponse.json({ conversations: [] })
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
 
   // Delete expired unpinned conversations
   await supabase
@@ -31,9 +26,12 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const { userId, title, messages, id } = await req.json()
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
+  const { title, messages, id } = await req.json()
 
-  if (!userId || !messages) return NextResponse.json({ error: 'Missing fields' }, { status: 400 })
+  if (!messages) return NextResponse.json({ error: 'Missing fields' }, { status: 400 })
 
   // If an id is passed, this is the same chat session — update it in place (one chat = one entry).
   if (id) {
@@ -65,6 +63,9 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
   const { id, pinned } = await req.json()
 
   const updateData: any = { pinned }
@@ -78,18 +79,23 @@ export async function PATCH(req: NextRequest) {
     .from('conversations')
     .update(updateData)
     .eq('id', id)
+    .eq('user_id', userId)
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ success: true })
 }
 
 export async function DELETE(req: NextRequest) {
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
   const { id } = await req.json()
 
   const { error } = await supabase
     .from('conversations')
     .delete()
     .eq('id', id)
+    .eq('user_id', userId)
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ success: true })

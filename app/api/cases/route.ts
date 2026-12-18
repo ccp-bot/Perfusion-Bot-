@@ -1,19 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { getCaller, getGroupRole, serverDb as supabase, unauthorized, forbidden } from '../../lib/auth'
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
 
 // GET /api/cases?userId=xxx — list all cases for a user
 // GET /api/cases?userId=xxx&id=yyy — get a single case
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
-  const userId = searchParams.get('userId')
   const id = searchParams.get('id')
-
-  if (!userId) return NextResponse.json({ error: 'Missing userId' }, { status: 400 })
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
 
   if (id) {
     const { data, error } = await supabase
@@ -40,9 +36,13 @@ export async function GET(req: NextRequest) {
 // POST /api/cases — create a new case
 export async function POST(req: NextRequest) {
   const body = await req.json()
-  const { userId, userEmail, groupId, ...rest } = body
-
-  if (!userId) return NextResponse.json({ error: 'Missing userId' }, { status: 400 })
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { userId: _u, userEmail: _e, user_id: _uid, user_email: _ue, id: _id, groupId, ...rest } = body
+  if (groupId && !(await getGroupRole(caller, groupId))) return forbidden('Not a member of this group')
+  const userEmail = caller.email
 
   const payload: Record<string, unknown> = {
     user_id: userId,
@@ -67,10 +67,14 @@ export async function PATCH(req: NextRequest) {
   // Strip client-only fields that aren't columns on `cases` so Supabase
   // doesn't reject with "column not found" (userEmail / groupId are only
   // used on create; the DB columns are user_email / group_id).
-  const { id, userId, userEmail: _userEmail, groupId: _groupId, ...updates } = body
-  void _userEmail; void _groupId
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
+  // user_id / group_id can't be changed here.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { id, userId: _u, userEmail: _userEmail, groupId: _groupId, user_id: _uid, group_id: _gid, ...updates } = body
 
-  if (!id || !userId) return NextResponse.json({ error: 'Missing id or userId' }, { status: 400 })
+  if (!id) return NextResponse.json({ error: 'Missing id or userId' }, { status: 400 })
 
   const { data, error } = await supabase
     .from('cases')
@@ -88,9 +92,11 @@ export async function PATCH(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const id = searchParams.get('id')
-  const userId = searchParams.get('userId')
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
 
-  if (!id || !userId) return NextResponse.json({ error: 'Missing id or userId' }, { status: 400 })
+  if (!id) return NextResponse.json({ error: 'Missing id or userId' }, { status: 400 })
 
   const { error } = await supabase
     .from('cases')

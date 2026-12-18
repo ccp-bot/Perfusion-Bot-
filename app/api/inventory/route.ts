@@ -1,10 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { getCaller, getGroupRole, isManager, serverDb as supabase, unauthorized, forbidden } from '../../lib/auth'
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
 
 // GET /api/inventory?groupId=xxx — list all inventory items
 export async function GET(req: NextRequest) {
@@ -12,6 +8,9 @@ export async function GET(req: NextRequest) {
   const groupId = searchParams.get('groupId')
 
   if (!groupId) return NextResponse.json({ items: [] })
+  const caller = await getCaller(req)
+  if (!caller) return unauthorized()
+  if (!(await getGroupRole(caller, groupId))) return forbidden('Not a member of this group')
 
   const { data, error } = await supabase
     .from('inventory')
@@ -25,9 +24,13 @@ export async function GET(req: NextRequest) {
 
 // POST /api/inventory — add or update an inventory item
 export async function POST(req: NextRequest) {
-  const { groupId, itemName, quantity, userId, userRole, imageUrl } = await req.json()
+  const caller = await getCaller(req)
+  if (!caller) return unauthorized()
+  const userId = caller.id
+  const { groupId, itemName, quantity, imageUrl } = await req.json()
 
   if (!groupId || !itemName) return NextResponse.json({ error: 'Missing fields' }, { status: 400 })
+  if (!(await getGroupRole(caller, groupId))) return forbidden('Not a member of this group')
 
   // Check if item already exists
   const { data: existing } = await supabase
@@ -64,9 +67,15 @@ export async function POST(req: NextRequest) {
 
 // PATCH /api/inventory — set quantity directly
 export async function PATCH(req: NextRequest) {
-  const { id, quantity, userId } = await req.json()
+  const caller = await getCaller(req)
+  if (!caller) return unauthorized()
+  const userId = caller.id
+  const { id, quantity } = await req.json()
 
   if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })
+  const { data: item } = await supabase.from('inventory').select('group_id').eq('id', id).maybeSingle()
+  if (!item) return NextResponse.json({ error: 'Item not found' }, { status: 404 })
+  if (!(await getGroupRole(caller, item.group_id))) return forbidden('Not a member of this group')
 
   const { error } = await supabase
     .from('inventory')
@@ -79,10 +88,14 @@ export async function PATCH(req: NextRequest) {
 
 // DELETE /api/inventory — remove an item
 export async function DELETE(req: NextRequest) {
-  const { id, userRole } = await req.json()
+  const caller = await getCaller(req)
+  if (!caller) return unauthorized()
+  const { id } = await req.json()
 
   if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })
-  if (userRole !== 'owner' && userRole !== 'admin') {
+  const { data: item } = await supabase.from('inventory').select('group_id').eq('id', id).maybeSingle()
+  if (!item) return NextResponse.json({ error: 'Item not found' }, { status: 404 })
+  if (!isManager(await getGroupRole(caller, item.group_id))) {
     return NextResponse.json({ error: 'Only owners and admins can delete items' }, { status: 403 })
   }
 

@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import { timingSafeEqual } from 'crypto'
+import { createHmac, timingSafeEqual } from 'crypto'
 import { NextResponse } from 'next/server'
 
 // Server-side caller check. API routes must decide WHO is calling from the signed-in session, never from a
@@ -40,10 +40,42 @@ function sameSecret(a: string, b: string): boolean {
   return x.length === y.length && timingSafeEqual(x, y)
 }
 
-/** The verified caller, or null when there is no valid session token. */
+// ── Download tickets ─────────────────────────────────────────
+// A plain link (window.open, <a href>) can't carry an Authorization header, so file downloads use a short-lived
+// ticket instead: POST /api/download-ticket (with the session token) → `?ticket=…` on the download URL.
+// The ticket names the user and the one API path it opens, and expires after 2 minutes, so it is useless if it
+// ends up in a log. Signed with a key derived from the service-role key.
+const TICKET_TTL_MS = 2 * 60 * 1000
+function ticketKey(): string {
+  return createHmac('sha256', serviceKey || 'no-key').update('cor-download-ticket-v1').digest('hex')
+}
+function ticketSig(payload: string): string {
+  return createHmac('sha256', ticketKey()).update(payload).digest('base64url')
+}
+export function signDownloadTicket(caller: Caller, path: string): string {
+  const payload = Buffer.from(JSON.stringify({ id: caller.id, e: caller.email, p: path, x: Date.now() + TICKET_TTL_MS })).toString('base64url')
+  return `${payload}.${ticketSig(payload)}`
+}
+function callerFromTicket(req: Request): Caller | null {
+  if (!serviceKey) return null
+  let url: URL
+  try { url = new URL(req.url) } catch { return null }
+  const ticket = url.searchParams.get('ticket')
+  if (!ticket || req.method !== 'GET') return null
+  const [payload, sig] = ticket.split('.')
+  if (!payload || !sig || !sameSecret(sig, ticketSig(payload))) return null
+  try {
+    const t = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
+    if (typeof t.x !== 'number' || t.x < Date.now() || t.p !== url.pathname || !t.e) return null
+    const email = String(t.e).toLowerCase()
+    return { id: t.id || null, email, isPlatformOwner: email === SUPER_OWNER, viaServiceKey: false }
+  } catch { return null }
+}
+
+/** The verified caller, or null when there is no valid session token (or download ticket). */
 export async function getCaller(req: Request): Promise<Caller | null> {
   const token = bearer(req)
-  if (!token) return null
+  if (!token) return callerFromTicket(req)
   if (serviceKey && sameSecret(token, serviceKey)) {
     return { id: null, email: SUPER_OWNER, isPlatformOwner: true, viaServiceKey: true }
   }
@@ -82,3 +114,13 @@ export async function getGroupRole(caller: Caller, groupId: string | null | unde
 }
 
 export const isManager = (role: GroupRole) => role === 'owner' || role === 'admin'
+
+/**
+ * Can the caller act inside this group? Returns their role, or a ready-to-send error response.
+ * Use in routes: `const r = await roleIn(req, groupId); if (r instanceof NextResponse) return r`.
+ */
+export async function roleIn(caller: Caller, groupId: string | null | undefined): Promise<GroupRole | NextResponse> {
+  const role = await getGroupRole(caller, groupId)
+  if (!role) return forbidden('Not a member of this group')
+  return role
+}

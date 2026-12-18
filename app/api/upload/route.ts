@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import OpenAI from 'openai'
 import { randomUUID } from 'crypto'
 import { getCaller, getGroupRole, isManager, serverDb, unauthorized } from '../../lib/auth'
+import { notifyGroup } from '../../lib/notify'
 
 // Server-side writes use the service-role client. Who is calling comes from the verified session token
 // (app/lib/auth.ts), never from the userId / userEmail / userRole fields of the form.
@@ -243,19 +244,13 @@ export async function POST(req: NextRequest) {
 
   // Notify group members if Protocol or Policy
   if (groupId && (category === 'Protocol' || category === 'Policy')) {
-    const origin = req.headers.get('origin') || req.headers.get('host') || ''
-    const baseUrl = origin.startsWith('http') ? origin : `https://${origin}`
     try {
-      await fetch(`${baseUrl}/api/notifications`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          groupId,
-          category,
-          message: `New ${category} uploaded: ${fileName} (${savedCount} sections)`,
-          createdByEmail: userEmail,
-          createdByUserId: userId,
-        })
+      await notifyGroup({
+        groupId,
+        category,
+        message: `New ${category} uploaded: ${fileName} (${savedCount} sections)`,
+        createdByEmail: userEmail,
+        createdByUserId: userId,
       })
     } catch { /* ignore */ }
   }

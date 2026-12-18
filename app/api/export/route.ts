@@ -1,25 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
+import { getCaller, getGroupRole, serverDb as supabase, unauthorized, forbidden } from '../../lib/auth'
 import * as XLSX from 'xlsx'
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-)
 
 // GET /api/export?userId=xxx&category=yyy&groupId=zzz
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
-  const userId = searchParams.get('userId')
   const category = searchParams.get('category')
   const groupId = searchParams.get('groupId')
   // Optional ordered field list (so every column shows even when a case left it blank).
   const fieldsParam = searchParams.get('fields')
   const orderedFields = fieldsParam ? fieldsParam.split('||').filter(Boolean) : null
 
-  if (!userId || !category) {
-    return NextResponse.json({ error: 'Missing userId or category' }, { status: 400 })
+  if (!category) {
+    return NextResponse.json({ error: 'Missing category' }, { status: 400 })
   }
+  // Signed-in caller (session token, or a download ticket from /api/download-ticket for a plain link).
+  const caller = await getCaller(req)
+  if (!caller?.id) return unauthorized()
+  const userId = caller.id
+  if (groupId && !(await getGroupRole(caller, groupId))) return forbidden('Not a member of this group')
 
   // Fetch entries
   let query = supabase

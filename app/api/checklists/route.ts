@@ -22,6 +22,9 @@ export async function GET(req: NextRequest) {
   const groupId = searchParams.get('groupId')
 
   if (!groupId) return NextResponse.json({ files: [] })
+  const caller = await getCaller(req)
+  if (!caller) return unauthorized()
+  if (!(await getGroupRole(caller, groupId))) return NextResponse.json({ files: [] }, { status: 403 })
 
   const { data, error } = await supabase
     .from('checklist_files')

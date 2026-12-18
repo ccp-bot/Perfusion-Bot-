@@ -41,16 +41,12 @@ Last updated: 2026-12-18
       `/api/teach`, `/api/reports`, `/api/control-center`, `/api/whatsapp-times`, `/api/groups`, `/api/groups/members`,
       `/api/checklists` (write), `/api/chat`, `/api/daily-tasks` (+ export). Also fixed `/api/groups` PATCH treating every
       member as owner (`requesterRole = requesterRole`).
-- [ ] **Same caller check for the per-user routes.** These still take `userId` (or `groupId`) from the request:
-      `/api/history`, `/api/logbook`, `/api/chat/logbook`, `/api/notes`, `/api/cases`, `/api/case-events`,
-      `/api/case-equipment`, `/api/profile`, `/api/workplaces`, `/api/notifications`, `/api/time-off`, `/api/schedule`
-      (+ generate), `/api/answer-templates`, `/api/equipment-templates`, `/api/templates`, `/api/inventory`,
-      `/api/document`, `/api/export`, `/api/checklists` GET + download. Swap the body's `userId` for `getCaller(req).id`
-      and check membership with `getGroupRole`. `window.open('/api/export…')` and the checklist download link can't send
-      a header, so they need a short-lived signed link instead.
-- [ ] **Move writes off the public anon key.** `documents`, taught rules and `reports` are written with
-      `NEXT_PUBLIC_SUPABASE_ANON_KEY`, which ships to every browser, so those tables appear to accept anonymous writes
-      directly through Supabase. Write with the service-role key on the server and tighten RLS so anon can't insert/update.
+- [x] **Same caller check for the per-user routes** (Dec 18): every route now takes the caller from the session token;
+      downloads opened as plain links use a 2-minute ticket (`/api/download-ticket`, `app/lib/apiDownload.ts`).
+- [ ] **Move writes off the public anon key + lock RLS** — code done (Dec 18: every route uses the service-role
+      client). **Run `supabase-lockdown.sql` in the SQL Editor after that deploy is live**, then check its last query.
+- [ ] Originals bucket (`storage: originals`) is public: uploaded PDFs are readable by anyone with the link (the
+      link has a random id). Make it private and serve signed links.
 - [ ] **Make the GitHub repo private** (Settings → General → Danger Zone → Change repository visibility).
       Vercel and Claude keep working. Current files have no keys in them; an OpenAI key and the Supabase anon key sit in
       2026-03 history (`upload-pdf.mjs`); the OpenAI key was already revoked.
