@@ -173,7 +173,9 @@ export async function checkAnswer(args: {
 
 // What the user sees instead of a withheld answer.
 export function blockedMessage(check: AnswerCheck, docNames: string[]): string {
-  const names = docNames.map(d => d.replace(/\.[a-z0-9]+$/i, ''))
+  // Name only the documents the numbers were quoted from; fall back to everything retrieved.
+  const quoted = Array.from(new Set(check.quotes.map(q => q.doc).filter((d): d is string => !!d)))
+  const names = (quoted.length > 0 ? quoted : docNames).map(d => d.replace(/\.[a-z0-9]+$/i, ''))
   const where = names.length ? ` (${names.join(', ')})` : ''
   const lines = [
     `I found information on this in your knowledge base${where}, but I couldn't confirm that the numbers line up with what you asked, so I'm not giving you a value.`,
