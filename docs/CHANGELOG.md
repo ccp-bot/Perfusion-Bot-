@@ -3,9 +3,9 @@
 What shipped, newest first. The weekly brief adds a section each week from the commits on `main`.
 
 ## Week of Dec 14, 2026
-- Reference library (audit F6): perfusion textbooks (Hensley's, ELSO Red Book, On Bypass, Falter CPB, Matte, Netter…)
-  and AmSECT standards now inform answers for every hospital: textbooks in COR's own words with the book and edition
-  named, AmSECT quotable; hospital documents still come first and are never pushed out
+- Reference library (audit F6): answers can end with a short, checked "From the textbooks" section citing
+  Hensley's, the ELSO Red Book, Falter's CPB, On Bypass, Matte and others (own words, book + edition), and AmSECT
+  standards; the main answer from hospital documents is unchanged
 - New look: neon icons (COR red when selected), menu grouped as Home / Ask / Log / Team / Library, phone tab bar,
   Home dashboard (today's checklist, pinned answers, quick launch), one-pill input bar with Teach COR in the + menu,
   free users see Team/Library/Charting locked with "Bring COR to your hospital"; robots now smooth-edged WebP

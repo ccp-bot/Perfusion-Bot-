@@ -9,13 +9,14 @@
 // Storage (after supabase-relabel-reference-library.sql): institution_id 'GLOBAL', category 'Textbook' or
 // 'Standard', source_file = the short name below (no digits, so an edition or year can never excuse a number from
 // the answer check), metadata.source = the original PDF file name.
-// Search: match_reference_library (supabase-match-reference-library.sql) searches these rows on their own and the
-// chat adds the top few AFTER the usual documents, so a textbook never pushes a hospital protocol, IFU or note out.
+// Search: match_reference_library (supabase-match-reference-library.sql) searches these rows on their own. The top
+// few never go into COR's main answer: they feed a separate, separately checked "From the textbooks" section
+// (app/lib/textbookNotes.ts), so a book can't push out or change what COR answers from the hospital's documents.
 // This file has no imports so scripts (scripts/eval-textbooks.mts) can load it directly.
 
 export type ReferenceKind = 'textbook' | 'standard'
 export const REFERENCE_CATEGORIES = ['Textbook', 'Standard'] as const
-export const REFERENCE_SLOTS = 3 // extra chunks added after the usual 6 (8 with team chat)
+export const REFERENCE_SLOTS = 3 // passages given to the "From the textbooks" section
 
 export type ReferenceBook = {
   source: string     // metadata.source — the original PDF file name
@@ -89,31 +90,6 @@ export function referenceKindOf(category: string | null | undefined): ReferenceK
 }
 
 export type ReferenceDoc = { id: number | string; content: string; source_file: string; category: string }
-
-// The prompt block for reference passages. Empty when nothing matched, so the prompt is then exactly as before.
-export function buildReferenceSection(docs: ReferenceDoc[]): string {
-  if (docs.length === 0) return ''
-  const passages = docs.map(d => {
-    const book = referenceBook(d.source_file)
-    const kind = referenceKindOf(d.category) === 'textbook' ? 'textbook' : 'standard'
-    return `[From ${kind}: ${d.source_file}${book ? ` | Cite as: ${book.citation}` : ''}]\n${d.content}`
-  }).join('\n\n')
-  const hasTextbook = docs.some(d => d.category === 'Textbook')
-  return `\n\nREFERENCE LIBRARY — passages from published perfusion textbooks and professional standards. Each passage starts with "[From textbook: NAME | Cite as: ...]" or "[From standard: NAME | Cite as: ...]". These are general references, NOT this user's institutional protocol: when they differ from the knowledge base above, follow the knowledge base and mention the difference briefly. Use a passage only when it is relevant to the question.
-Reference material is NOT "general practice": present it, with its citation, before any "To supplement (general practice):" part.${hasTextbook ? `
-TEXTBOOKS are copyrighted books. Use them the way a research paper does:
-- Explain what the book says IN YOUR OWN WORDS. Do not copy its sentences or follow its wording closely, and never reproduce its lists, tables or long passages.
-- In the whole answer, quote at most one or two short sentences from a textbook, and only when the exact wording matters. Put a direct quote in quotation marks.
-- Name the book IN THE SENTENCE that uses it, with its edition, e.g. "Hensley's (6th ed.) explains that ..." or "According to the ELSO Red Book (6th ed.), ...". This overrides the no-inline-citations rule for textbooks only. If the passage shows a chapter or section title, you may name it. NEVER give page or chapter numbers: the passages do not carry them, so any number you gave would be invented. Do not write publication years in the answer body.
-- List each textbook you used on the SOURCES line by its exact NAME (the NAME in "[From textbook: NAME | ...]").
-- A number you take from a textbook still needs a QUOTE line (see SOURCE QUOTES). For a textbook, each QUOTE must be ONE sentence, or the shortest part of one, that shows the value and what it belongs to.` : ''}
-NUMBERS AND BOOKS — COR checks every sentence or bullet that names a book or standard: each number in it must appear in one of your QUOTE lines copied from THAT book's passage above.
-- Only put a number in a sentence that names a book if the passage above states that number. Quote it.
-- A number from your general knowledge goes in its own bullet that does NOT name a book, under "To supplement (general practice):". Never credit a book with a number its passage doesn't show.
-- Never credit a book with a formula unless the formula is clearly legible in its passage; quote it. Some passages were scanned from print and contain garbled text or symbols: never repair, guess at or rebuild garbled text, and never give a value or formula from it.
-STANDARDS (AmSECT Standards and Guidelines and similar published standards) are public documents: you may quote them word for word like any document above. Name them in the answer and on the SOURCES line by their exact NAME.
-${passages}`
-}
 
 // ── Checks on textbook use (used by app/lib/answerCheck.ts and the eval) ──
 

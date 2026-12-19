@@ -146,13 +146,15 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
   (ivfflat/HNSW) index. If that function is missing it falls back to match_documents (60 matches across EVERY
   hospital, filtered in JS — heavy on Disk IO). The keyword pass still reads 100 rows across hospitals and filters
   afterwards; failures log [retrieval].
-- Reference library (audit F6, app/lib/referenceLibrary.ts): textbooks (category 'Textbook') and AmSECT standards
-  ('Standard'), institution_id 'GLOBAL', source_file = short book name with no digits. match_reference_library
-  (supabase-match-reference-library.sql) searches them on their own; the chat ADDS up to 3 passages after the usual
-  documents (match_documents_scoped leaves them out). Textbooks: own words, at most a sentence or two quoted, book +
-  edition named, never page numbers; standards may be quoted. /api/document shows a textbook's citation, never its text.
-  The system prompt lives in app/lib/chatPrompt.ts. Tests: npx tsx scripts/test-answer-check-textbooks.mts;
-  before/after answers: npx tsx scripts/eval-textbooks.mts (needs .env.local keys).
+- Reference library (audit F6, app/lib/referenceLibrary.ts + app/lib/textbookNotes.ts): textbooks (category
+  'Textbook') and AmSECT standards ('Standard'), institution_id 'GLOBAL', source_file = short book name with no digits.
+  match_reference_library (supabase-match-reference-library.sql) searches them on their own; match_documents_scoped
+  leaves them out. The passages NEVER go into COR's main answer: a separate call (in parallel) writes 1-4 cited bullets
+  "From the textbooks" (own words, book + edition named, numbers/formulas QUOTEd, never page numbers; standards may be
+  quoted). That section gets the strict reference check and is added before SOURCES only if verified / not_needed and
+  the main answer wasn't withheld; otherwise dropped. /api/document shows a textbook's citation, never its text.
+  System prompt: app/lib/chatPrompt.ts. Tests: npx tsx scripts/test-answer-check-textbooks.mts; before/after:
+  npx tsx scripts/eval-textbooks.mts (needs .env.local keys incl. SUPABASE_SERVICE_ROLE_KEY; keep results off GitHub).
 
 ## Environment Variables (in .env.local and Vercel)
 - NEXT_PUBLIC_SUPABASE_URL=https://sqnosvhrvctucmvrogev.supabase.co

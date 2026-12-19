@@ -1,7 +1,8 @@
 // Offline tests for the answer check with reference-library (textbook / standard) sources — audit F6, Dec 2026.
 // Run: npx tsx scripts/test-answer-check-textbooks.mts   (no network, no keys)
 import { precheck, locateQuote, looksGarbled, answerUnits, referenceClaims, trimTextbookQuote, withoutCitationNumbers, numberTokens, type CheckSource } from '../app/lib/answerCheck'
-import { longestCopiedRun, buildReferenceSection, REFERENCE_BOOKS } from '../app/lib/referenceLibrary'
+import { longestCopiedRun, REFERENCE_BOOKS } from '../app/lib/referenceLibrary'
+import { appendTextbookNotes } from '../app/lib/textbookNotes'
 
 let pass = 0, fail = 0
 function ok(name: string, cond: boolean, info?: unknown) {
@@ -168,14 +169,14 @@ console.log('Copy detection')
   ok('own-words paraphrase stays short', own.words < 10, own)
 }
 
-console.log('Prompt block')
+console.log('Textbook section')
 {
-  const s = buildReferenceSection([{ id: 1, content: 'ACT text', source_file: HENSLEY, category: 'Textbook' }])
-  ok('textbook passage labelled with its citation', s.includes(`[From textbook: ${HENSLEY} | Cite as: Gravlee GP`))
-  ok('textbook rules present', s.includes('IN YOUR OWN WORDS') && s.includes('NEVER give page or chapter numbers'))
-  const st = buildReferenceSection([{ id: 2, content: 'Standard text', source_file: AMSECT, category: 'Standard' }])
-  ok('standards only: no textbook rules', !st.includes('IN YOUR OWN WORDS') && st.includes('[From standard: '))
-  ok('no passages: empty block (prompt unchanged)', buildReferenceSection([]) === '')
+  const notes = { bullets: "- Hensley's (6th ed.) notes the ACT should exceed 480 seconds before bypass.", books: [HENSLEY], check: { status: 'verified' as const, quotes: [], problems: [] } }
+  const out = appendTextbookNotes('Per the UCD protocol, heparin 400 units/kg.\n\nSOURCES: UCD Protocol.pdf', notes)
+  ok('section goes before SOURCES, books added to SOURCES', out.includes('**From the textbooks:**') && out.indexOf('From the textbooks') < out.indexOf('SOURCES:') && /SOURCES: UCD Protocol\.pdf \| Hensley/.test(out), out)
+  const noSrc = appendTextbookNotes('Plain answer.', notes)
+  ok('answer without SOURCES gets one', /SOURCES: Hensley/.test(noSrc))
+  ok('"Standard 8.1" is not a value', numberTokens(withoutCitationNumbers('AmSECT Standard 8.1 and Guideline 8.2 require ACT monitoring')).length === 0)
   ok('no book name contains a digit', REFERENCE_BOOKS.every(b => !/\d/.test(b.name)))
 }
 

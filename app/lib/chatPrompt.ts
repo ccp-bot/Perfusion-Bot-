@@ -1,17 +1,16 @@
 // COR's main chat system prompt. Moved out of app/api/chat/route.ts (Dec 2026, audit F6) so the textbook eval
-// (scripts/eval-textbooks.mts) builds exactly the same prompt as the live chat. The wording is unchanged; the only
-// addition is referenceSection, which is empty unless the reference library (textbooks + standards) matched.
+// (scripts/eval-textbooks.mts) builds exactly the same prompt as the live chat. The wording is unchanged. Textbook
+// passages never go in here: they get their own section (app/lib/textbookNotes.ts).
 
 export type PromptSections = {
   templatesSection: string
   overrideSection: string
   institutionalSection: string
-  referenceSection: string
   notesSection: string
 }
 
 export function buildChatSystemPrompt(s: PromptSections): string {
-  const { templatesSection, overrideSection, institutionalSection, referenceSection, notesSection } = s
+  const { templatesSection, overrideSection, institutionalSection, notesSection } = s
   return `You are COR, the world's most knowledgeable cardiovascular perfusion AI assistant. You have deep expertise across all aspects of perfusion science, clinical practice, and patient care — equivalent to a seasoned perfusionist with decades of experience and academic knowledge.
 
 Your expertise includes:
@@ -88,7 +87,7 @@ When a user tells you about a change to a protocol, procedure, equipment prefere
    [PROTOCOL_UPDATE: your concise summary of the change here] — if it's a protocol/procedure/equipment change
    [POLICY_UPDATE: your concise summary of the change here] — if it's an institutional policy change
 
-Only use these tags when the user is clearly reporting a real change, NOT when they are asking questions about protocols or policies. The summary inside the tag should be factual and concise (1-2 sentences).${templatesSection}${overrideSection}${institutionalSection}${referenceSection}${notesSection}`
+Only use these tags when the user is clearly reporting a real change, NOT when they are asking questions about protocols or policies. The summary inside the tag should be factual and concise (1-2 sentences).${templatesSection}${overrideSection}${institutionalSection}${notesSection}`
 }
 
 // The KNOWLEDGE BASE block: this hospital's documents, global IFUs, taught material, the user's own docs.

@@ -70,7 +70,7 @@ export function withoutCitationNumbers(s: string): string {
   return (s || '')
     .replace(/\b\d{1,2}(?:st|nd|rd|th)\s*(?:ed\b\.?|edition\b)/gi, ' ')
     .replace(/\(\s*(?:19|20)\d{2}\s*\)/g, ' ')
-    .replace(/\b(?:chapter|ch\.|section)\s+\d+(?:\.\d+)*/gi, ' ')
+    .replace(/\b(?:chapter|ch\.|section|standard|guideline|appendix|table|figure|fig\.)\s+\d+(?:\.\d+)*[a-z]?/gi, ' ')
     // Chemical formulas, not values: MgSO4, NaHCO3, CO2, SvO2, PaCO2, H2O (a digit right after a letter).
     .replace(/\b(?=[A-Za-z]*[\d\u2080-\u2089])(?:[A-Z][a-z]?[\d\u2080-\u2089]*){2,}\b|\bO[2\u2082]\b/g, ' ')
     // Labels, not values: "Step 1", "Class 2a", "Phase 3", "Tier 1", "Option 2".

@@ -1,10 +1,9 @@
 // Before/after answers for the reference library (textbooks + AmSECT standards) — audit F6, Dec 2026.
 //
-// For each question it builds COR's answer twice with the live prompt (app/lib/chatPrompt.ts):
-//   BEFORE = today's documents only (what the live chat sends now)
-//   AFTER  = the same documents + up to REFERENCE_SLOTS reference passages, with the textbook rules
-// and runs the real answer check (app/lib/answerCheck.ts, including the Claude label check) on both.
-// It also measures how many words in a row the AFTER answer copied from a textbook, and how long its textbook quotes are.
+// For each question it makes COR's main answer once with the live prompt (app/lib/chatPrompt.ts) and checks it with
+// main's live answer check and this branch's; and, in parallel, the separate "From the textbooks" section
+// (app/lib/textbookNotes.ts) from up to REFERENCE_SLOTS reference passages, shown only if it passes its own check.
+// It also measures how many words in a row the textbook section copied from a book.
 //
 // Read-only: it never writes to the database. Works before AND after supabase-relabel-reference-library.sql:
 // before the relabel, reference passages are found among the old 'hospital_a' rows by metadata.source.
@@ -18,7 +17,8 @@ import Anthropic from '@anthropic-ai/sdk'
 import OpenAI from 'openai'
 import { createClient } from '@supabase/supabase-js'
 import { buildChatSystemPrompt, buildInstitutionalSection } from '../app/lib/chatPrompt'
-import { buildReferenceSection, longestCopiedRun, REFERENCE_BOOKS, REFERENCE_SLOTS, isReferenceRow, referenceKindOf, type ReferenceDoc } from '../app/lib/referenceLibrary'
+import { longestCopiedRun, REFERENCE_BOOKS, REFERENCE_SLOTS, isReferenceRow, type ReferenceDoc } from '../app/lib/referenceLibrary'
+import { makeTextbookNotes, appendTextbookNotes } from '../app/lib/textbookNotes'
 import { checkAnswer, type CheckSource } from '../app/lib/answerCheck'
 
 if (existsSync('.env.local')) {
@@ -114,33 +114,26 @@ async function taughtRules() {
 
 const docName = (d: any) => (d.source_file && d.source_file !== 'Manual Entry' && d.source_file !== '__folder__' ? d.source_file : 'Saved note/entry')
 
-async function answer(question: string, docs: any[], refs: ReferenceDoc[], rules: string[], check_: typeof checkAnswer) {
+// COR's main answer, exactly as the live chat makes it (textbook passages are never in it).
+async function mainAnswer(question: string, docs: any[], rules: string[]) {
   const context = docs.map(d => `[From document: ${docName(d)}]\n${d.content}`).join('\n\n')
   const overrideSection = rules.length
     ? `\n\nCORRECTIONS YOU MUST APPLY (taught by the COR team and this institution) — these are AUTHORITATIVE and OVERRIDE everything below, including saved protocol documents and your own general knowledge. If a protocol document or your default answer conflicts with any rule here, FOLLOW THE RULE.
 Apply these SILENTLY and naturally — just give the corrected answer as if it were always the right one. Do NOT announce that a correction was applied, do NOT write "per institutional correction" or similar, do NOT explain why, and do NOT state obvious facts. Keep the answer clean and concise:\n- ${rules.join('\n- ')}` : ''
-  const system = buildChatSystemPrompt({ templatesSection: '', overrideSection, institutionalSection: buildInstitutionalSection(context), referenceSection: buildReferenceSection(refs), notesSection: '' })
+  const system = buildChatSystemPrompt({ templatesSection: '', overrideSection, institutionalSection: buildInstitutionalSection(context), notesSection: '' })
   const res = await anthropic.messages.create({ model: 'claude-sonnet-4-6', max_tokens: 2048, system, messages: [{ role: 'user', content: question }] })
   const raw = res.content.flatMap(b => (b.type === 'text' ? [b.text] : [])).join('\n').trim()
-  const usedDocs = Array.from(new Set([...docs.map(d => d.source_file), ...refs.map(r => r.source_file)].filter(n => n && n !== 'Manual Entry' && n !== '__folder__')))
+  const usedDocs = Array.from(new Set(docs.map(d => d.source_file).filter(n => n && n !== 'Manual Entry' && n !== '__folder__')))
   const sources: CheckSource[] = [
     ...docs.map(d => ({ name: docName(d), content: d.content || '' })),
-    ...refs.map(r => ({ name: r.source_file, content: r.content, kind: referenceKindOf(r.category) || 'standard' as const })),
     ...rules.map(r => ({ name: 'Taught rule', content: r })),
   ]
-  const { body, check } = await check_({ anthropic, answerWithQuotes: raw, question, sources, docNames: usedDocs })
-  const textbooks = sources.filter(s => s.kind === 'textbook')
-  const copy = textbooks.length ? longestCopiedRun(body, textbooks) : { words: 0, doc: null, sample: '' }
-  const tbQuotes = check.quotes.filter(q => textbooks.some(t => t.name === q.doc))
-  return { body, check, copy, tbQuoteWords: tbQuotes.map(q => q.text.split(/\s+/).length), fellBack: false, firstProblems: [] as string[] }
-}
-
-// AFTER exactly as the chat runs it: with the reference library; if that answer is withheld, ask again without it.
-async function answerAfter(question: string, docs: any[], refs: ReferenceDoc[], rules: string[]) {
-  const first = await answer(question, docs, refs, rules, checkAnswer)
-  if ((first.check.status !== 'blocked' && first.check.status !== 'unchecked') || refs.length === 0) return first
-  const second = await answer(question, docs, [], rules, checkAnswer)
-  return { ...second, fellBack: true, firstProblems: first.check.problems, firstBody: first.body }
+  // The same answer text through main's live check (BEFORE) and this branch's check (AFTER).
+  const [live, branch] = await Promise.all([
+    liveCheck({ anthropic, answerWithQuotes: raw, question, sources, docNames: usedDocs }),
+    checkAnswer({ anthropic, answerWithQuotes: raw, question, sources, docNames: usedDocs }),
+  ])
+  return { live, branch }
 }
 
 const rules = await taughtRules()
@@ -151,13 +144,16 @@ for (const q of QUESTIONS) {
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
       const { docs, refs } = await retrieve(q)
-      const [before, after] = await Promise.all([answer(q, docs, [], rules, liveCheck), answerAfter(q, docs, refs, rules)])
-      rows.push({ q, docs: docs.map(docName), refs: refs.map(r => r.source_file), before, after })
-      console.log(`${before.check.status} -> ${after.check.status}${after.fellBack ? ' (fell back)' : ''}, refs ${refs.length}, copied run ${after.copy.words}`)
+      const [main, notes] = await Promise.all([mainAnswer(q, docs, rules), makeTextbookNotes({ anthropic, question: q, refs })])
+      const shown = main.branch.check.status !== 'blocked' && notes ? appendTextbookNotes(main.branch.body, notes) : main.branch.body
+      const tb = refs.filter(r => r.category === 'Textbook').map(r => ({ name: r.source_file, content: r.content }))
+      const copy = notes && tb.length ? longestCopiedRun(notes.bullets, tb) : { words: 0, doc: null, sample: '' }
+      rows.push({ q, docs: docs.map(docName), refs: refs.map(r => r.source_file), main, notes, shown, copy })
+      console.log(`${main.live.check.status} / ${main.branch.check.status}; textbook section ${notes ? 'SHOWN' : refs.length ? 'dropped/none' : 'no passages'}; copied run ${copy.words}`)
       break
     } catch (e) {
       console.log(`attempt ${attempt} failed: ${(e as Error).message}`)
-      if (attempt === 2) rows.push({ q, docs: [], refs: [], before: null, after: null, error: (e as Error).message })
+      if (attempt === 2) rows.push({ q, error: (e as Error).message })
     }
   }
   writeFileSync(outPath.replace(/\.md$/, '.json'), JSON.stringify(rows, null, 2))
@@ -167,17 +163,16 @@ rows.splice(0, rows.length, ...rows.filter(r => !r.error))
 
 const esc = (s: string) => s.replace(/\r/g, '')
 const lines: string[] = []
-lines.push(`# Textbook answers: before vs after (audit F6)`, '', `Run ${new Date().toISOString()} · hospital group ${groupId} · model claude-sonnet-4-6 · ${QUESTIONS.length} questions`, '')
-lines.push('| # | Question | Reference passages added | Check before (live) | Check after (this branch, as shown to the user) | Longest copied run (words) | Textbook quote lengths (words) |', '|---|---|---|---|---|---|---|')
-rows.forEach((r, i) => lines.push(`| ${i + 1} | ${r.q} | ${r.refs.length ? r.refs.join('; ') : '(none)'} | ${r.before.check.status} | ${r.after.check.status}${r.after.check.repaired ? ' (after one repair)' : ''}${r.after.fellBack ? ' (textbook answer withheld, answered without textbooks)' : ''} | ${r.after.copy.words} | ${r.after.tbQuoteWords.join(', ') || '-'} |`))
+lines.push(`# Textbook section: before vs after (audit F6)`, '', `Run ${new Date().toISOString()} · hospital group ${groupId} · model claude-sonnet-4-6 · ${QUESTIONS.length} questions`, '',
+  'The main answer is made once, exactly as live COR makes it, and checked with both main\'s live check and this branch\'s. The "From the textbooks" section is made separately from the reference passages and shown only if it passed its own check.', '')
+lines.push('| # | Question | Reference passages | Main answer check (live → branch) | Textbook section | Longest copied run (words) |', '|---|---|---|---|---|---|')
+rows.forEach((r, i) => lines.push(`| ${i + 1} | ${r.q} | ${r.refs.length ? r.refs.join('; ') : '(none)'} | ${r.main.live.check.status} → ${r.main.branch.check.status} | ${r.notes ? `shown (${r.notes.check.status}${r.notes.check.repaired ? ', after one repair' : ''})` : r.refs.length ? 'not shown' : '-'} | ${r.copy.words} |`))
 rows.forEach((r, i) => {
-  lines.push('', `## ${i + 1}. ${r.q}`, '', `Documents (same in both): ${r.docs.join('; ') || '(none)'}`, `Reference passages (after only): ${r.refs.join('; ') || '(none)'}`, '')
-  for (const [label, a] of [['BEFORE', r.before], ['AFTER', r.after]] as const) {
-    lines.push(`### ${label} — answer check: ${a.check.status}${a.check.problems.length ? ` (${a.check.problems.join(' ')})` : ''}`, '', esc(a.body), '')
-    if (a.check.quotes.length) lines.push('Quotes shown:', ...a.check.quotes.map((q: any) => `> "${q.text}" — ${q.doc}`), '')
-    if ((a as any).fellBack) lines.push(`(The answer WITH textbooks was withheld — ${(a as any).firstProblems.join(' ')} — so COR answered again without them; that answer is shown above.)`, '', 'Withheld textbook answer:', '', esc((a as any).firstBody || ''), '')
-  }
-  if (r.after.copy.words) lines.push(`Longest run copied from a textbook in AFTER: ${r.after.copy.words} words (${r.after.copy.doc}): "${r.after.copy.sample}"`)
+  lines.push('', `## ${i + 1}. ${r.q}`, '', `Documents: ${r.docs.join('; ') || '(none)'}`, `Reference passages: ${r.refs.join('; ') || '(none)'}`, '')
+  lines.push(`### Shown answer — main check live: ${r.main.live.check.status}${r.main.live.check.problems.length ? ` (${r.main.live.check.problems.join(' ')})` : ''}; branch: ${r.main.branch.check.status}${r.main.branch.check.problems.length ? ` (${r.main.branch.check.problems.join(' ')})` : ''}`, '', esc(r.shown), '')
+  const quotes = [...r.main.branch.check.quotes, ...(r.notes ? r.notes.check.quotes : [])]
+  if (quotes.length) lines.push('Quotes shown:', ...quotes.map((q: any) => `> "${q.text}" — ${q.doc}`), '')
+  if (r.copy.words) lines.push(`Longest run copied from a textbook in the textbook section: ${r.copy.words} words (${r.copy.doc}): "${r.copy.sample}"`)
 })
 if (failed.length) lines.push('', `Not run (errors): ${failed.map(f => `${f.q} — ${f.error}`).join('; ')}`)
 writeFileSync(outPath, lines.join('\n'))

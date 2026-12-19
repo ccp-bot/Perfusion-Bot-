@@ -16,15 +16,14 @@ Add new entries at the top of the right section: date — decision — why.
 
 ## Retrieval and answers
 
-- **Textbooks: own words, short quotes, always cited** (Dec 19, audit F6): the 3,916 legacy textbook + AmSECT chunks
-  ('hospital_a', unused) become the GLOBAL reference library (category Textbook / Standard). Clifton's rule: COR
-  explains a textbook in its own words, quotes at most a sentence or two, and names the book + edition like a research
-  paper; AmSECT standards are free public PDFs and may be quoted word for word. The library is searched on its own
-  (match_reference_library) and its passages are only ADDED after the usual documents, so a book never pushes a
-  hospital protocol or IFU out. Numbers from a book still need a one-sentence QUOTE for the answer check; long textbook
-  quotes are trimmed when shown; copied runs over 30 words are logged ([textbook copy]); opening a textbook chip shows
-  its citation, never the reassembled book. Chunks carry no page numbers, so COR must never give page or chapter
-  numbers. `app/lib/referenceLibrary.ts`.
+- **Textbooks: own words, short quotes, always cited — in their own section** (Dec 19, audit F6): the 3,916 legacy
+  textbook + AmSECT chunks ('hospital_a', unused) become the GLOBAL reference library (category Textbook / Standard).
+  Clifton's rule: COR explains a textbook in its own words, quotes at most a sentence or two, and names the book +
+  edition like a research paper; AmSECT standards are free public PDFs and may be quoted. Five before/after runs showed
+  that mixing book passages into the main answer either let book-credited numbers skip the check or, with a strict
+  check, threw most answers away (13/16 answered twice). So the main answer is made exactly as before, and a separate
+  parallel call writes a short "From the textbooks" section that must pass the strict check on its own, or is dropped.
+  Chunks carry no page numbers, so COR never gives page or chapter numbers. `app/lib/textbookNotes.ts`.
 - **Answer check before any number is shown** (Dec 18): after COR gave the chest column of a pediatric ECMO chart as
   "femoral" cannulas (a flattened PDF table), every number taken from the knowledge base must come with a word-for-word
   QUOTE from a retrieved chunk; code checks the quote and the numbers, and a second Claude pass checks each value sits

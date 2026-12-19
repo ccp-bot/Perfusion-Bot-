@@ -8,7 +8,8 @@ import { checkAnswer, blockedMessage, type CheckSource } from '../../lib/answerC
 import { getCaller, getGroupRole, isManager, serverDb, unauthorized } from '../../lib/auth'
 import { notifyGroup } from '../../lib/notify'
 import { buildChatSystemPrompt, buildInstitutionalSection } from '../../lib/chatPrompt'
-import { buildReferenceSection, isReferenceRow, referenceKindOf, REFERENCE_SLOTS, type ReferenceDoc } from '../../lib/referenceLibrary'
+import { isReferenceRow, REFERENCE_SLOTS, type ReferenceDoc } from '../../lib/referenceLibrary'
+import { appendTextbookNotes, makeTextbookNotes, type TextbookNotes } from '../../lib/textbookNotes'
 
 // Service-role client for every read and write (the tables are locked to the server — see supabase-lockdown.sql).
 const supabase = serverDb
@@ -309,7 +310,7 @@ ${chatText ? `TEAM WHATSAPP GROUP CHAT:\n${chatText}` : 'No WhatsApp chat has be
   const priorUserMsgs = (messages || []).filter((m: any) => m.role === 'user').slice(-2).map((m: any) => m.content)
   const retrievalQuery = [...priorUserMsgs, message].filter(Boolean).join('\n').slice(0, 2000)
   let institutionalContext = ''
-  let referenceContext: ReferenceDoc[] = [] // textbook / standard passages (app/lib/referenceLibrary.ts), added after the usual docs
+  let referenceContext: ReferenceDoc[] = [] // textbook / standard passages (app/lib/referenceLibrary.ts) for the separate "From the textbooks" section
   let usedDocs: string[] = [] // exact document names COR retrieved from, for click-to-open
   let retrievedSources: CheckSource[] = [] // the exact chunks COR was shown — the answer check verifies quotes against these
   try {
@@ -455,18 +456,12 @@ ${chatText ? `TEAM WHATSAPP GROUP CHAT:\n${chatText}` : 'No WhatsApp chat has be
       }))
     }
 
-    // 4) Reference library passages — after everything above, never instead of it.
+    // 4) Reference library passages — NOT given to the main answer. They feed the separate, separately checked
+    //    "From the textbooks" section (app/lib/textbookNotes.ts), so the main answer is exactly as before.
     referenceContext = referenceMatches
       .filter((d: any) => d && d.source_file && !seen.has(d.id))
       .slice(0, REFERENCE_SLOTS)
       .map((d: any) => ({ id: d.id, content: d.content || '', source_file: d.source_file, category: d.category }))
-    if (referenceContext.length > 0) {
-      for (const d of referenceContext) if (!usedDocs.includes(d.source_file)) usedDocs.push(d.source_file)
-      retrievedSources = [
-        ...retrievedSources,
-        ...referenceContext.map(d => ({ name: d.source_file, content: d.content, kind: referenceKindOf(d.category) || 'standard' as const })),
-      ]
-    }
   } catch (e) { console.error('[retrieval]', e) /* institutional search failure shouldn't block chat */ }
 
   // ALWAYS load taught rules (platform-global + this group's team rules) — these are explicit
@@ -525,26 +520,27 @@ Apply these SILENTLY and naturally — just give the corrected answer as if it w
   }))
 
   const institutionalSection = buildInstitutionalSection(institutionalContext)
-  const referenceSection = buildReferenceSection(referenceContext)
 
   const notesSection = userNotesContext
     ? `\n\nTHE USER'S PERSONAL NOTES (their own saved notes — draw on these when relevant to their question, and mention when you're referencing their notes):
 ${userNotesContext}`
     : ''
 
-  // One answer from COR. Called once normally; called again WITHOUT the reference library only if the answer that
-  // used it gets withheld by the answer check (see ANSWER CHECK below).
-  const generate = (refSection: string) => anthropic.messages.create({
+  // The textbook section is written and checked at the same time as the main answer (never inside it).
+  const textbookNotes: Promise<TextbookNotes | null> = referenceContext.length > 0
+    ? makeTextbookNotes({ anthropic, question: message, refs: referenceContext }).catch(() => null)
+    : Promise.resolve(null)
+
+  let response: Anthropic.Messages.Message
+  try { response = await anthropic.messages.create({
     model: 'claude-sonnet-4-6',
     max_tokens: 2048,
-    system: buildChatSystemPrompt({ templatesSection, overrideSection, institutionalSection, referenceSection: refSection, notesSection }),
+    system: buildChatSystemPrompt({ templatesSection, overrideSection, institutionalSection, notesSection }),
     messages: [
       ...conversationHistory,
       { role: 'user', content: message }
     ]
   })
-  let response: Anthropic.Messages.Message
-  try { response = await generate(referenceSection)
   } catch (e) {
     console.error('[chat] answer failed', e)
     return NextResponse.json({ answer: TRY_AGAIN, usedDocs })
@@ -602,26 +598,8 @@ ${userNotesContext}`
     ...overrideRules.map(r => ({ name: 'Taught rule', content: r })),
     ...(userNotesContext ? [{ name: 'Your notes', content: userNotesContext }] : []),
   ]
-  let { body, check } = await checkAnswer({ anthropic, answerWithQuotes: answer, question: message, sources: checkSources, docNames: usedDocs })
-  // Textbooks must never make COR worse (audit F6): if the answer that used the reference library is withheld (or its
-  // label check couldn't run),
-  // ask again WITHOUT it — exactly today's answer — and check that one instead. Costs a second call only then.
-  if ((check.status === 'blocked' || check.status === 'unchecked') && referenceContext.length > 0) {
-    try {
-      const again = await generate('')
-      const raw = again.content.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('\n').replace(/\[(?:PROTOCOL|POLICY)_UPDATE:\s*.+?\]/g, '').trim()
-      if (raw) {
-        const refNames = new Set(referenceContext.map(d => d.source_file))
-        const docsOnly = usedDocs.filter(n => !refNames.has(n))
-        const second = await checkAnswer({ anthropic, answerWithQuotes: raw, question: message, sources: checkSources.filter(s => !refNames.has(s.name)), docNames: docsOnly })
-        console.warn('[reference] answer with textbooks withheld; answered without them', { groupId, first: check.problems, second: second.check.status })
-        body = second.body; check = second.check; usedDocs = docsOnly
-      }
-    } catch (e) { console.error('[reference] fallback answer failed', e) }
-  }
+  const { body, check } = await checkAnswer({ anthropic, answerWithQuotes: answer, question: message, sources: checkSources, docNames: usedDocs })
   answer = body || TRY_AGAIN
-  // Textbooks must be put in COR's own words (audit F6). A long copied run is logged for review, never withheld.
-  if (check.textbookCopy) console.warn('[textbook copy]', { groupId, words: check.textbookCopy.words, doc: check.textbookCopy.doc, sample: check.textbookCopy.sample.slice(0, 200) })
   if (check.status === 'blocked') {
     const withheld = answer
     answer = blockedMessage(check, usedDocs)
@@ -640,5 +618,16 @@ ${userNotesContext}`
     } catch (e) { console.error('[answer check] could not file report', e) }
   }
 
-  return NextResponse.json({ answer, usedDocs, sourceQuotes: check.quotes, answerCheck: check.status, checkProblems: check.problems })
+  // "From the textbooks" — added under a shown answer only if it passed its own check; waits at most 20 s more.
+  let sourceQuotes = check.quotes
+  if (check.status !== 'blocked' && answer !== TRY_AGAIN) {
+    const notes = await Promise.race([textbookNotes, new Promise<null>(r => setTimeout(() => r(null), 20_000))])
+    if (notes) {
+      answer = appendTextbookNotes(answer, notes)
+      for (const b of notes.books) if (!usedDocs.includes(b)) usedDocs.push(b)
+      sourceQuotes = [...sourceQuotes, ...notes.check.quotes]
+    }
+  }
+
+  return NextResponse.json({ answer, usedDocs, sourceQuotes, answerCheck: check.status, checkProblems: check.problems })
 }
