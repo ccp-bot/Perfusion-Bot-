@@ -2545,7 +2545,7 @@ export default function Home() {
                   style={{ width: '100%', padding: '0.4rem 0.6rem', borderRadius: '10px', background: active ? 'rgba(255,77,90,0.07)' : 'transparent', border: active ? '1px solid rgba(255,77,90,0.35)' : '1px solid transparent', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '12px', transition: 'all 0.15s ease' }}
                 >
                   <NeonIcon name={g.key} size={34} active={active} locked={locked} />
-                  <span style={{ fontSize: '0.86rem', color: active ? '#ff6b76' : locked ? '#5b6575' : '#cbd5e1', fontWeight: active ? 700 : 500 }}>{g.key}</span>
+                  <span style={{ fontSize: '0.95rem', color: active ? '#ff6b76' : locked ? '#5b6575' : '#cbd5e1', fontWeight: active ? 700 : 500 }}>{g.key}</span>
                 </button>
                 {g.subs.map(sub => {
                   const subLocked = isLocked(sub.key)
@@ -2553,7 +2553,7 @@ export default function Home() {
                   const badge = subLocked ? 0 : subBadge(sub.key)
                   return (
                     <button key={sub.key} onClick={() => goTo(sub.key)} className="nav-sub"
-                      style={{ display: 'flex', alignItems: 'center', gap: '6px', width: '100%', textAlign: 'left', padding: '0.28rem 0.5rem 0.28rem 58px', background: 'transparent', border: 'none', cursor: 'pointer', fontSize: '0.76rem', color: subLocked ? '#3e4654' : subActive ? '#f1f5f9' : '#7b8798', fontWeight: subActive ? 600 : 400 }}>
+                      style={{ display: 'flex', alignItems: 'center', gap: '6px', width: '100%', textAlign: 'left', padding: '0.28rem 0.5rem 0.28rem 58px', background: 'transparent', border: 'none', cursor: 'pointer', fontSize: '0.84rem', color: subLocked ? '#4a5260' : subActive ? '#f1f5f9' : '#94a3b8', fontWeight: subActive ? 600 : 400 }}>
                       {sub.label}
                       {subLocked && <LockBadge size={10} />}
                       {badge > 0 && <span style={{ minWidth: '16px', height: '16px', borderRadius: '8px', background: sub.key === 'Equipment' ? '#f59e0b' : '#e63946', color: 'white', fontSize: '0.6rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px', boxSizing: 'border-box' }}>{badge}</span>}
@@ -4411,7 +4411,7 @@ export default function Home() {
                     {locked && <span style={{ position: 'absolute', right: '3px', bottom: '3px' }}><LockBadge size={11} /></span>}
                   </span>
                 )}
-                <span style={{ fontSize: '0.62rem', fontWeight: active ? 700 : 400, color: active ? '#ff6b76' : locked ? '#4a5260' : '#94a3b8' }}>{g.key}</span>
+                <span style={{ fontSize: '0.72rem', fontWeight: active ? 700 : 500, color: active ? '#ff6b76' : locked ? '#5b6575' : '#b4bfcc' }}>{g.key}</span>
               </button>
             )
           })}
