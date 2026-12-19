@@ -9,7 +9,7 @@ import { getCaller, getGroupRole, isManager, serverDb, unauthorized } from '../.
 import { notifyGroup } from '../../lib/notify'
 import { buildChatSystemPrompt, buildInstitutionalSection } from '../../lib/chatPrompt'
 import { isReferenceRow, REFERENCE_SLOTS, type ReferenceDoc } from '../../lib/referenceLibrary'
-import { appendTextbookNotes, makeTextbookNotes, type TextbookNotes } from '../../lib/textbookNotes'
+import { appendTextbookNotes, compareWithAnswer, makeTextbookNotes, type TextbookNotes } from '../../lib/textbookNotes'
 
 // Service-role client for every read and write (the tables are locked to the server — see supabase-lockdown.sql).
 const supabase = serverDb
@@ -618,12 +618,15 @@ ${userNotesContext}`
     } catch (e) { console.error('[answer check] could not file report', e) }
   }
 
-  // "From the textbooks" — added under a shown answer only if it passed its own check; waits at most 20 s more.
+  // "From the textbooks" — added only if it passed its own check; waits at most 20 s more. It is also shown under a
+  // withheld answer: it was checked on its own, so the user still gets the published references (run 6, Dec 19).
+  // Under a shown answer, one quick call says when the books and the answer differ on a point.
   let sourceQuotes = check.quotes
-  if (check.status !== 'blocked' && answer !== TRY_AGAIN) {
+  if (answer !== TRY_AGAIN) {
     const notes = await Promise.race([textbookNotes, new Promise<null>(r => setTimeout(() => r(null), 20_000))])
     if (notes) {
-      answer = appendTextbookNotes(answer, notes)
+      const differs = check.status === 'blocked' ? null : await compareWithAnswer({ anthropic, question: message, answer, notes })
+      answer = appendTextbookNotes(answer, notes, differs)
       for (const b of notes.books) if (!usedDocs.includes(b)) usedDocs.push(b)
       sourceQuotes = [...sourceQuotes, ...notes.check.quotes]
     }

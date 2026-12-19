@@ -1,7 +1,7 @@
 // Offline tests for the answer check with reference-library (textbook / standard) sources — audit F6, Dec 2026.
 // Run: npx tsx scripts/test-answer-check-textbooks.mts   (no network, no keys)
 import { precheck, locateQuote, looksGarbled, answerUnits, referenceClaims, trimTextbookQuote, withoutCitationNumbers, numberTokens, type CheckSource } from '../app/lib/answerCheck'
-import { longestCopiedRun, REFERENCE_BOOKS } from '../app/lib/referenceLibrary'
+import { COPY_RUN_LIMIT, longestCopiedRun, withoutShortQuotations, REFERENCE_BOOKS } from '../app/lib/referenceLibrary'
 import { appendTextbookNotes } from '../app/lib/textbookNotes'
 
 let pass = 0, fail = 0
@@ -167,6 +167,10 @@ console.log('Copy detection')
   ok('copied textbook passage is measured', copied.words >= 25 && copied.doc === HENSLEY, copied)
   const own = longestCopiedRun("Hensley's explains that you want the ACT above 480 seconds before going on bypass, and to top up heparin if it drops.", [hensley])
   ok('own-words paraphrase stays short', own.words < 10, own)
+  const sixteen = longestCopiedRun("Hensley's says that before initiating CPB, an ACT of greater than 480 seconds is generally considered adequate.", [hensley])
+  ok('an 11+ word copy is over the limit', sixteen.words > COPY_RUN_LIMIT, sixteen)
+  const marked = longestCopiedRun(withoutShortQuotations('Hensley\'s puts it plainly: \u201can ACT of greater than 480 seconds is generally considered adequate for bypass.\u201d'), [hensley])
+  ok('a short quote in quotation marks is not copying', marked.words <= COPY_RUN_LIMIT, marked)
 }
 
 console.log('Textbook section')
@@ -176,6 +180,8 @@ console.log('Textbook section')
   ok('section goes before SOURCES, books added to SOURCES', out.includes('**From the textbooks:**') && out.indexOf('From the textbooks') < out.indexOf('SOURCES:') && /SOURCES: UCD Protocol\.pdf \| Hensley/.test(out), out)
   const noSrc = appendTextbookNotes('Plain answer.', notes)
   ok('answer without SOURCES gets one', /SOURCES: Hensley/.test(noSrc))
+  const caveat = appendTextbookNotes('Answer.\n\nSOURCES: X.pdf', notes, '**Note:** the textbooks differ from the answer above on target ACT. Check your hospital\'s protocol.')
+  ok('caveat and differ line go in the section, before SOURCES', caveat.includes("protocol comes first") && caveat.indexOf('**Note:**') < caveat.indexOf('SOURCES:'), caveat)
   ok('"Standard 8.1" is not a value', numberTokens(withoutCitationNumbers('AmSECT Standard 8.1 and Guideline 8.2 require ACT monitoring')).length === 0)
   ok('no book name contains a digit', REFERENCE_BOOKS.every(b => !/\d/.test(b.name)))
 }

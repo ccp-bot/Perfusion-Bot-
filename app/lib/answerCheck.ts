@@ -13,7 +13,7 @@
 // The verified quotes are shown under every answer so a perfusionist can see where each number came from.
 
 import Anthropic from '@anthropic-ai/sdk'
-import { COPY_RUN_LIMIT, TEXTBOOK_QUOTE_MAX_SENTENCES, TEXTBOOK_QUOTE_MAX_WORDS, longestCopiedRun, namesReference } from './referenceLibrary'
+import { COPY_RUN_LIMIT, TEXTBOOK_QUOTE_MAX_SENTENCES, TEXTBOOK_QUOTE_MAX_WORDS, longestCopiedRun, namesReference, withoutShortQuotations } from './referenceLibrary'
 
 // kind: 'textbook' and 'standard' come from the reference library (app/lib/referenceLibrary.ts); anything else is a
 // hospital document, IFU, taught rule or note.
@@ -446,9 +446,9 @@ export async function checkAnswer(args: {
   const textbookNames = new Set(args.sources.filter(s => s.kind === 'textbook').map(s => s.name))
   const answerNums = numberTokens(withoutCitationNumbers(pre.kbPart))
   const shown = found.map(q => (q.doc && textbookNames.has(q.doc) ? { ...q, text: trimTextbookQuote(q.text, answerNums) } : q))
-  // Copying check — logged for review, never blocks.
+  // Copying check (quotation-marked short quotes don't count). textbookNotes.ts drops a section that copies.
   const textbooks = args.sources.filter(s => s.kind === 'textbook')
-  const run = textbooks.length > 0 ? longestCopiedRun(body, textbooks) : null
+  const run = textbooks.length > 0 ? longestCopiedRun(withoutShortQuotations(body), textbooks) : null
   const textbookCopy = run && run.words > COPY_RUN_LIMIT ? run : undefined
   const done = (c: AnswerCheck) => ({ body, check: { ...c, ...(textbookCopy ? { textbookCopy } : {}), ...(repaired ? { repaired } : {}) } })
 

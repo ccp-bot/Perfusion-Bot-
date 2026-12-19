@@ -123,8 +123,16 @@ export function longestCopiedRun(text: string, passages: { name: string; content
   return best
 }
 
-// Above this many words copied in a row, an answer is reproducing the book rather than citing it.
-export const COPY_RUN_LIMIT = 30
+// Above this many words copied in a row (outside quotation marks), an answer is reproducing the book rather than
+// putting it in its own words. Was 30; run 6 (Dec 19) showed 11- and 16-word copies passing, so 10.
+export const COPY_RUN_LIMIT = 10
+
+// Text with its short quotations ("..." or “...”, up to TEXTBOOK_QUOTE_MAX_WORDS words) taken out: a marked quote is
+// a citation, not copying. Longer quoted spans stay in and count.
+export function withoutShortQuotations(text: string): string {
+  return (text || '').replace(/["\u201c]([^"\u201c\u201d\n]{1,600})["\u201d]/g, (m, inner: string) =>
+    inner.trim().split(/\s+/).length <= TEXTBOOK_QUOTE_MAX_WORDS ? ' … ' : m)
+}
 // The most a textbook QUOTE line shows under the answer.
 export const TEXTBOOK_QUOTE_MAX_WORDS = 50
 export const TEXTBOOK_QUOTE_MAX_SENTENCES = 2
