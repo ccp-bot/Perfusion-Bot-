@@ -2429,9 +2429,14 @@ export default function Home() {
           .sidebar-overlay { display: block !important; }
           .mobile-hamburger { display: flex !important; }
           .mobile-tabbar { display: flex !important; }
-          .home-quick { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
-          .home-corh { height: 72px !important; }
-          .home-title { font-size: 1.25rem !important; }
+          .home-grid { grid-template-columns: minmax(0, 1fr) !important; }
+          .home-secondary { display: none !important; }
+          .home-corh { height: 84px !important; }
+          .home-title { font-size: 1.3rem !important; margin-bottom: 0.3rem !important; }
+          .home-date { display: none; }
+          .home-says { font-size: 0.8rem !important; padding: 0.4rem 0.7rem !important; }
+          .home-ring-big { display: none; }
+          .home-ring-small { display: block !important; }
           .slide-panel { position: fixed !important; top: 0 !important; left: 0 !important; bottom: 0 !important; width: 100% !important; z-index: 90 !important; }
           .chat-area { padding: calc(env(safe-area-inset-top, 0px) + 3.9rem) 0.9rem 0.5rem !important; }
           .input-bar { padding: 0.5rem 0.75rem 0.5rem !important; }
@@ -4122,6 +4127,7 @@ export default function Home() {
                   if (a === 'ask') { setView('chat'); setActivePanel(null); setTimeout(() => taRef.current?.focus(), 50) }
                   else if (a === 'logcase') { setInput('log a case'); setTimeout(() => sendMessage(), 0) }
                   else if (a === 'equipment') goTo('Equipment')
+                  else if (a === 'cases') goTo('Logbook')
                   else goTo('Schedule')
                 }}
               />
