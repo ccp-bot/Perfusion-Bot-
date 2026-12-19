@@ -144,9 +144,9 @@ function readChosenGroup(userId: string | undefined): string | null {
   if (!userId || typeof window === 'undefined') return null
   try { return localStorage.getItem(`cor_group_${userId}`) } catch { return null }
 }
-function saveChosenGroup(userId: string | undefined, groupId: string | undefined) {
-  if (!userId || !groupId || typeof window === 'undefined') return
-  try { localStorage.setItem(`cor_group_${userId}`, groupId) } catch {}
+function saveChosenGroup(userId: string | undefined, groupId: string | number | undefined) {
+  if (!userId || groupId == null || groupId === '' || typeof window === 'undefined') return
+  try { localStorage.setItem(`cor_group_${userId}`, String(groupId)) } catch {}
 }
 
 export default function Home() {
@@ -411,7 +411,7 @@ export default function Home() {
           setAllGroups(data.memberships)
           // Keep the hospital this person picked last time (saved by switchGroup), if they still belong to it.
           const saved = readChosenGroup(user.id)
-          const m = data.memberships.find((x: any) => x.group_id === saved) || data.memberships[0]
+          const m = data.memberships.find((x: any) => saved != null && String(x.group_id) === saved) || data.memberships[0]
           setUserRole(m.role)
           setUserGroupId(m.group_id)
           setUserGroupName(m.group?.name || null)
