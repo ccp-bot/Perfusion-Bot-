@@ -115,6 +115,9 @@ const NAV_GROUPS: { key: NeonName; subs: { key: string; label: string }[]; targe
   { key: 'Library', subs: [{ key: 'Protocol', label: 'Protocol' }, { key: 'Policy', label: 'Policy' }], target: 'Protocol' },
 ]
 const FREE_KEYS = ['Home', 'Chat', ...TIER1_ITEMS]
+// "Send COR to my chief" (free users) points chiefs at the trust page; staff can share COR with a friend at another hospital.
+const SEND_TO_CHIEF_MAILTO = `mailto:?subject=${encodeURIComponent('COR for our perfusion department')}&body=${encodeURIComponent('I’ve been using COR, an AI assistant built for perfusionists. With our hospital on it, we’d get shared checklists, equipment tracking with expiration alerts, scheduling, and answers from our own protocols, with every number checked against the source.\n\nHow COR keeps answers safe: https://perfusion-bot.vercel.app/trust\nTry it: https://perfusion-bot.vercel.app/welcome')}`
+const SHARE_COR_MAILTO = `mailto:?subject=${encodeURIComponent('COR, an AI assistant for perfusionists')}&body=${encodeURIComponent('Our department uses COR, an AI assistant built for perfusionists. It answers from IFUs, standards and our own protocols, and checks every number against the source.\n\nTake a look: https://perfusion-bot.vercel.app/welcome\nFor your chief: https://perfusion-bot.vercel.app/trust')}`
 
 // Rotating, perfusion-themed prompts shown in the empty chat input box.
 const COR_PLACEHOLDERS = [
@@ -181,11 +184,19 @@ export default function Home() {
   const [attachedImageName, setAttachedImageName] = useState<string>('')
   const [conversations, setConversations] = useState<any[]>([])
   const [savingHistory, setSavingHistory] = useState(false)
-  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [profileOpen, setProfileOpen] = useState(false)    // avatar menu: you, hospital, manage, COR business, log out
+  const [railMenu, setRailMenu] = useState<{ key: NeonName; top: number } | null>(null)  // computer: pages of a section
   const [view, setView] = useState<'home' | 'chat'>('home')   // Home screen vs the chat
   const [plusMenu, setPlusMenu] = useState(false)             // "+" menu in the input bar
   const [upsell, setUpsell] = useState(false)                 // "Bring COR to your hospital" (free tier)
   const [tabSheet, setTabSheet] = useState<NeonName | null>(null)  // phone: sub-items of a tab
+  // Escape closes the pop-out menus.
+  useEffect(() => {
+    if (!profileOpen && !railMenu && !tabSheet) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setProfileOpen(false); setRailMenu(null); setTabSheet(null) } }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [profileOpen, railMenu, tabSheet])
   const [userRole, setUserRole] = useState<string | null>(null)
   const [userGroupId, setUserGroupId] = useState<string | null>(null)
   const [userGroupName, setUserGroupName] = useState<string | null>(null)
@@ -2417,7 +2428,8 @@ export default function Home() {
   // Open a nav item: Home / Chat are views; Schedule and Charting are pages; everything else is a panel.
   function goTo(key: string) {
     setTabSheet(null)
-    setSidebarOpen(false)
+    setRailMenu(null)
+    setProfileOpen(false)
     if (isLocked(key)) { setUpsell(true); return }
     if (key === 'Home') { setView('home'); setActivePanel(null); return }
     if (key === 'Chat') { setView('chat'); setActivePanel(null); return }
@@ -2435,6 +2447,16 @@ export default function Home() {
   })()
   const groupLocked = (g: { subs: { key: string }[]; key: string }) => g.subs.length > 0 && g.subs.every(s => isLocked(s.key))
   const subBadge = (key: string) => key === 'Equipment' ? inventoryItems.filter((inv: any) => inv.quantity <= 2).length : (unreadCounts[key] || 0)
+  // A section icon shows the total of its pages' badges (amber when it's only low equipment).
+  const groupBadge = (g: { subs: { key: string }[] }) => {
+    let count = 0, red = 0
+    for (const sub of g.subs) { if (isLocked(sub.key)) continue; const n = subBadge(sub.key); count += n; if (sub.key !== 'Equipment') red += n }
+    return { count, amber: count > 0 && red === 0 }
+  }
+  const isSuperOwner = user?.email === SUPER_OWNER_EMAIL
+  const canManageHospital = userRole === 'owner' || userRole === 'admin' || (!userRole && isSuperOwner)
+  const avatarLetter = ((displayName || user?.email || '?').trim()[0] || '?').toUpperCase()
+  const roleTag = userRole ? String(userRole) : isSuperOwner ? 'Platform owner' : userGroupId ? 'Member' : 'Free'
   const fieldInputStyle = { width: '100%', padding: '0.45rem 0.7rem', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)', color: '#e2e8f0', fontSize: '0.78rem', outline: 'none', boxSizing: 'border-box' as const }
 
   return (
@@ -2465,10 +2487,17 @@ export default function Home() {
         @media (pointer: coarse) { .desktop-only-mic { display: none !important; } .chat-input { padding-right: 0.5rem !important; } .send-touch-only { display: flex !important; } }
         .plus-item:hover { background: rgba(255,255,255,0.05) !important; }
         .nav-sub:hover { color: #e2e8f0 !important; }
+        .rail-btn:hover { background: rgba(255,255,255,0.04) !important; }
+        .menu-item:hover, .pm-item:hover { background: rgba(255,255,255,0.05) !important; }
+        .pm-sec { font-size: 0.6rem; letter-spacing: 0.13em; color: #64748b; text-transform: uppercase; padding: 0.65rem 0.75rem 0.25rem; }
+        .pm-item { display: flex; align-items: center; gap: 0.65rem; width: 100%; padding: 0.5rem 0.75rem; border-radius: 9px; background: transparent; border: none; color: #cbd5e1; font-size: 0.86rem; text-align: left; cursor: pointer; text-decoration: none; box-sizing: border-box; font-family: inherit; }
+        .pm-ic { width: 20px; text-align: center; font-size: 0.9rem; flex-shrink: 0; }
+        .pm-hosp { display: flex; align-items: center; gap: 0.55rem; width: 100%; padding: 0.5rem 0.75rem; border-radius: 9px; background: rgba(255,255,255,0.03); border: none; color: #e2e8f0; font-size: 0.86rem; text-align: left; cursor: pointer; box-sizing: border-box; font-family: inherit; }
         @media (max-width: 768px) {
           .desktop-sidebar { display: none !important; }
-          .desktop-sidebar.mobile-open { display: flex !important; position: fixed !important; top: 0 !important; left: 0 !important; bottom: 0 !important; width: 220px !important; z-index: 100 !important; }
-          .sidebar-overlay { display: block !important; }
+          .profile-menu { left: 10px !important; right: 10px !important; width: auto !important; bottom: auto !important; top: calc(3.6rem + env(safe-area-inset-top)) !important; max-height: calc(100dvh - 4.4rem - env(safe-area-inset-top)) !important; }
+          .profile-shade { background: rgba(0,0,0,0.55); }
+          .pm-item, .pm-hosp { padding: 0.7rem 0.8rem !important; font-size: 0.95rem !important; }
           .mobile-hamburger { display: flex !important; }
           .mobile-org { display: block !important; }
           .mobile-tabbar { display: flex !important; }
@@ -2491,7 +2520,6 @@ export default function Home() {
       `}</style>
 
       {/* MOBILE OVERLAY */}
-      {sidebarOpen && <div className="sidebar-overlay" onClick={() => setSidebarOpen(false)} style={{ display: 'none', position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 90 }} />}
 
       {/* DELETE USER CONFIRM (owner removing another user) */}
       {deleteUserTarget && (
@@ -2561,167 +2589,158 @@ export default function Home() {
         </div>
       )}
 
-      {/* LEFT SIDEBAR */}
-      <div className={`desktop-sidebar${sidebarOpen ? ' mobile-open' : ''}`} style={{ width: '200px', background: '#0d1117', borderRight: '1px solid rgba(255,255,255,0.06)', display: 'flex', flexDirection: 'column', flexShrink: 0, zIndex: 100 }}>
-        <div style={{ padding: '1.25rem 1rem 1rem', borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '0.25rem' }}>
-            <img src="/RotatingHeart.webp" alt="COR" style={{ width: '75px', height: '75px', objectFit: 'contain' }} />
-            <div>
-              <div style={{ fontWeight: '700', fontSize: '1rem', color: '#ffffff', letterSpacing: '0.05em' }}>COR</div>
-              <div style={{ fontSize: '0.6rem', color: '#4a5568', letterSpacing: '0.08em', textTransform: 'uppercase' }}>Perfusion AI</div>
-            </div>
-          </div>
+      {/* LEFT: slim bar (computer). Five sections + your avatar. Phones use the bottom tab bar instead. */}
+      <div className="desktop-sidebar" style={{ width: '84px', background: '#0d1117', borderRight: '1px solid rgba(255,255,255,0.06)', display: 'flex', flexDirection: 'column', alignItems: 'center', flexShrink: 0, zIndex: 100, padding: '0.6rem 0 0.75rem' }}>
+        <div title="COR · Perfusion AI" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: '0.7rem' }}>
+          <img src="/RotatingHeart.webp" alt="COR" style={{ width: '58px', height: '58px', objectFit: 'contain' }} />
+          <div style={{ fontWeight: 700, fontSize: '0.72rem', color: '#ffffff', letterSpacing: '0.08em', marginTop: '-2px' }}>COR</div>
         </div>
-        <div style={{ padding: '0.75rem 0.5rem', flex: 1, overflowY: 'auto', minHeight: 0 }}>
+        <nav aria-label="Main" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.35rem', flex: 1, minHeight: 0, overflowY: 'auto', width: '100%' }}>
           {navGroups.map(g => {
-            const active = activeGroup === g.key
+            const active = activeGroup === g.key || railMenu?.key === g.key
             const locked = groupLocked(g)
+            const badge = locked ? { count: 0, amber: false } : groupBadge(g)
             return (
-              <div key={g.key} style={{ marginBottom: '0.35rem' }}>
-                <button
-                  onClick={() => goTo(g.target)}
-                  className="sidebar-btn nav-group"
-                  title={locked ? 'Unlocks when your hospital joins COR' : undefined}
-                  style={{ width: '100%', padding: '0.4rem 0.6rem', borderRadius: '10px', background: active ? 'rgba(255,77,90,0.07)' : 'transparent', border: active ? '1px solid rgba(255,77,90,0.35)' : '1px solid transparent', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '12px', transition: 'all 0.15s ease' }}
-                >
-                  <NeonIcon name={g.key} size={34} active={active} locked={locked} />
-                  <span style={{ fontSize: '0.95rem', color: active ? '#ff6b76' : locked ? '#5b6575' : '#cbd5e1', fontWeight: active ? 700 : 500 }}>{g.key}</span>
-                </button>
-                {g.subs.map(sub => {
-                  const subLocked = isLocked(sub.key)
-                  const subActive = activePanel === sub.key || (sub.key === 'Chat' && !activePanel && view === 'chat')
-                  const badge = subLocked ? 0 : subBadge(sub.key)
-                  return (
-                    <button key={sub.key} onClick={() => goTo(sub.key)} className="nav-sub"
-                      style={{ display: 'flex', alignItems: 'center', gap: '6px', width: '100%', textAlign: 'left', padding: '0.28rem 0.5rem 0.28rem 58px', background: 'transparent', border: 'none', cursor: 'pointer', fontSize: '0.84rem', color: subLocked ? '#4a5260' : subActive ? '#f1f5f9' : '#94a3b8', fontWeight: subActive ? 600 : 400 }}>
-                      {sub.label}
-                      {subLocked && <LockBadge size={10} />}
-                      {badge > 0 && <span style={{ minWidth: '16px', height: '16px', borderRadius: '8px', background: sub.key === 'Equipment' ? '#f59e0b' : '#e63946', color: 'white', fontSize: '0.6rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px', boxSizing: 'border-box' }}>{badge}</span>}
-                      {subActive && <span style={{ marginLeft: 'auto', width: '4px', height: '4px', borderRadius: '50%', background: '#ff4d5a' }} />}
-                    </button>
-                  )
-                })}
-              </div>
+              <button key={g.key}
+                onClick={e => {
+                  if (locked) { setRailMenu(null); setUpsell(true); return }
+                  if (g.subs.length === 0) { goTo(g.target); return }
+                  const top = (e.currentTarget as HTMLElement).getBoundingClientRect().top
+                  setProfileOpen(false)
+                  setRailMenu(m => m?.key === g.key ? null : { key: g.key, top })
+                }}
+                className="rail-btn"
+                aria-haspopup={g.subs.length > 0 ? 'menu' : undefined}
+                aria-expanded={g.subs.length > 0 ? railMenu?.key === g.key : undefined}
+                title={locked ? `${g.key}: unlocks when your hospital joins COR` : g.key}
+                style={{ position: 'relative', width: '76px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px', padding: '0.35rem 0', background: 'transparent', border: 'none', borderRadius: '12px', cursor: 'pointer' }}>
+                <NeonIcon name={g.key} size={40} active={active} locked={locked} />
+                {badge.count > 0 && <span style={{ position: 'absolute', top: '1px', left: '46px', minWidth: '17px', height: '17px', borderRadius: '9px', background: badge.amber ? '#f59e0b' : '#e63946', color: 'white', fontSize: '0.6rem', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px', boxSizing: 'border-box', border: '2px solid #0d1117' }}>{badge.count}</span>}
+                <span style={{ fontSize: '0.72rem', color: active ? '#ff6b76' : locked ? '#5b6575' : '#b4bfcc', fontWeight: active ? 700 : 500 }}>{g.key}</span>
+              </button>
             )
           })}
-          {(userRole === 'owner' || userRole === 'admin' || (!userRole && user?.email === SUPER_OWNER_EMAIL)) && (
-            <>
-              <div style={{ fontSize: '0.6rem', color: '#4a5568', letterSpacing: '0.12em', textTransform: 'uppercase', padding: '0 0.5rem', marginTop: '0.75rem', marginBottom: '0.5rem' }}>Management</div>
-              <button
-                onClick={() => { openPanel('ControlCenter'); setSidebarOpen(false) }}
-                className={`sidebar-btn${activePanel === 'ControlCenter' ? ' active' : ''}`}
-                style={{ width: '100%', padding: '0.6rem 0.75rem', borderRadius: '8px', background: activePanel === 'ControlCenter' ? 'rgba(230,57,70,0.06)' : 'transparent', border: '1px solid transparent', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '10px', transition: 'all 0.15s ease', marginBottom: '2px', textAlign: 'left' }}
-              >
-                <span style={{ fontSize: '1.2rem', width: '50px', textAlign: 'center', flexShrink: 0 }}>&#128202;</span>
-                <span style={{ fontSize: '0.82rem', color: activePanel === 'ControlCenter' ? '#e63946' : '#94a3b8', fontWeight: activePanel === 'ControlCenter' ? '600' : '400' }}>Control Center</span>
-                {activePanel === 'ControlCenter' && <div style={{ marginLeft: 'auto', width: '4px', height: '4px', borderRadius: '50%', background: '#e63946', flexShrink: 0 }} />}
-              </button>
-              <button
-                onClick={() => { openPanel('Admin'); setSidebarOpen(false) }}
-                className={`sidebar-btn${activePanel === 'Admin' ? ' active' : ''}`}
-                style={{ width: '100%', padding: '0.6rem 0.75rem', borderRadius: '8px', background: 'transparent', border: '1px solid transparent', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '10px', transition: 'all 0.15s ease', marginBottom: '2px', textAlign: 'left' }}
-              >
-                <span style={{ fontSize: '1.2rem', width: '50px', textAlign: 'center', flexShrink: 0 }}>&#9881;</span>
-                <span style={{ fontSize: '0.82rem', color: activePanel === 'Admin' ? '#e63946' : '#94a3b8', fontWeight: activePanel === 'Admin' ? '600' : '400' }}>Admin</span>
-                {activePanel === 'Admin' && <div style={{ marginLeft: 'auto', width: '4px', height: '4px', borderRadius: '50%', background: '#e63946', flexShrink: 0 }} />}
-              </button>
-              <button
-                onClick={() => { openPanel('Templates'); setSidebarOpen(false) }}
-                className={`sidebar-btn${activePanel === 'Templates' ? ' active' : ''}`}
-                style={{ width: '100%', padding: '0.6rem 0.75rem', borderRadius: '8px', background: 'transparent', border: '1px solid transparent', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '10px', transition: 'all 0.15s ease', marginBottom: '2px', textAlign: 'left' }}
-              >
-                <span style={{ fontSize: '1.2rem', width: '50px', textAlign: 'center', flexShrink: 0 }}>&#128203;</span>
-                <span style={{ fontSize: '0.82rem', color: activePanel === 'Templates' ? '#e63946' : '#94a3b8', fontWeight: activePanel === 'Templates' ? '600' : '400' }}>Templates</span>
-                {activePanel === 'Templates' && <div style={{ marginLeft: 'auto', width: '4px', height: '4px', borderRadius: '50%', background: '#e63946', flexShrink: 0 }} />}
-              </button>
-              {user?.email === SUPER_OWNER_EMAIL && (
-                <button
-                  onClick={() => { openPanel('Users'); setSidebarOpen(false) }}
-                  className={`sidebar-btn${activePanel === 'Users' ? ' active' : ''}`}
-                  style={{ width: '100%', padding: '0.6rem 0.75rem', borderRadius: '8px', background: 'transparent', border: '1px solid transparent', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '10px', transition: 'all 0.15s ease', marginBottom: '2px', textAlign: 'left' }}
-                >
-                  <span style={{ fontSize: '1.2rem', width: '50px', textAlign: 'center', flexShrink: 0 }}>&#128101;</span>
-                  <span style={{ fontSize: '0.82rem', color: activePanel === 'Users' ? '#e63946' : '#94a3b8', fontWeight: activePanel === 'Users' ? '600' : '400' }}>Users</span>
-                  {activePanel === 'Users' && <div style={{ marginLeft: 'auto', width: '4px', height: '4px', borderRadius: '50%', background: '#e63946', flexShrink: 0 }} />}
-                </button>
-              )}
-              {user?.email === SUPER_OWNER_EMAIL && (
-                <button
-                  onClick={() => { openPanel('Reports'); setSidebarOpen(false) }}
-                  className={`sidebar-btn${activePanel === 'Reports' ? ' active' : ''}`}
-                  style={{ width: '100%', padding: '0.6rem 0.75rem', borderRadius: '8px', background: 'transparent', border: '1px solid transparent', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '10px', transition: 'all 0.15s ease', marginBottom: '2px', textAlign: 'left' }}
-                >
-                  <span style={{ fontSize: '1.2rem', width: '50px', textAlign: 'center', flexShrink: 0 }}>&#9888;</span>
-                  <span style={{ fontSize: '0.82rem', color: activePanel === 'Reports' ? '#e63946' : '#94a3b8', fontWeight: activePanel === 'Reports' ? '600' : '400' }}>Reports</span>
-                  {reports.length > 0 && <span style={{ marginLeft: 'auto', minWidth: '16px', height: '16px', borderRadius: '8px', background: '#e63946', color: 'white', fontSize: '0.6rem', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px', boxSizing: 'border-box' }}>{reports.length}</span>}
-                </button>
-              )}
-              {user?.email === SUPER_OWNER_EMAIL && (
-                <button
-                  onClick={() => { openPanel('Brain'); setSidebarOpen(false) }}
-                  className={`sidebar-btn${activePanel === 'Brain' ? ' active' : ''}`}
-                  style={{ width: '100%', padding: '0.6rem 0.75rem', borderRadius: '8px', background: 'transparent', border: '1px solid transparent', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '10px', transition: 'all 0.15s ease', marginBottom: '2px', textAlign: 'left' }}
-                >
-                  <span style={{ fontSize: '1.2rem', width: '50px', textAlign: 'center', flexShrink: 0 }}>&#129504;</span>
-                  <span style={{ fontSize: '0.82rem', color: activePanel === 'Brain' ? '#e63946' : '#94a3b8', fontWeight: activePanel === 'Brain' ? '600' : '400' }}>COR Brain</span>
-                  {activePanel === 'Brain' && <div style={{ marginLeft: 'auto', width: '4px', height: '4px', borderRadius: '50%', background: '#e63946', flexShrink: 0 }} />}
-                </button>
-              )}
-              {user?.email === SUPER_OWNER_EMAIL && (
-                <button
-                  onClick={() => { openPanel('GlobalLib'); setSidebarOpen(false) }}
-                  className={`sidebar-btn${activePanel === 'GlobalLib' ? ' active' : ''}`}
-                  style={{ width: '100%', padding: '0.6rem 0.75rem', borderRadius: '8px', background: 'transparent', border: '1px solid transparent', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '10px', transition: 'all 0.15s ease', marginBottom: '2px', textAlign: 'left' }}
-                >
-                  <span style={{ fontSize: '1.2rem', width: '50px', textAlign: 'center', flexShrink: 0 }}>&#127760;</span>
-                  <span style={{ fontSize: '0.82rem', color: activePanel === 'GlobalLib' ? '#e63946' : '#94a3b8', fontWeight: activePanel === 'GlobalLib' ? '600' : '400' }}>Global Library</span>
-                  {activePanel === 'GlobalLib' && <div style={{ marginLeft: 'auto', width: '4px', height: '4px', borderRadius: '50%', background: '#e63946', flexShrink: 0 }} />}
-                </button>
-              )}
-            </>
-          )}
-        </div>
-        <div style={{ padding: '0.75rem', borderTop: '1px solid rgba(255,255,255,0.06)', flexShrink: 0 }}>
-          {userGroupName && (
-            allGroups.length > 1 ? (
-              <div style={{ position: 'relative', marginBottom: '0.3rem' }}>
-                <button onClick={() => setHospitalSwitcherOpen(o => !o)} title="Switch hospital" style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.3rem', background: 'transparent', border: '1px solid transparent', borderRadius: '8px', padding: '0.35rem 0.3rem', cursor: 'pointer' }}>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0, fontSize: '0.8rem', color: '#94a3b8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}><span style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#22c55e', boxShadow: '0 0 6px rgba(34,197,94,0.8)', flexShrink: 0 }} />{userGroupName}</span>
-                  <span style={{ fontSize: '0.6rem', color: '#64748b', flexShrink: 0, transform: hospitalSwitcherOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }}>&#9662;</span>
-                </button>
-                {hospitalSwitcherOpen && (
-                  <>
-                    <div onClick={() => setHospitalSwitcherOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 40 }} />
-                    <div style={{ position: 'absolute', bottom: 'calc(100% + 4px)', left: 0, right: 0, zIndex: 50, background: '#0d1117', border: '1px solid rgba(255,255,255,0.12)', borderRadius: '10px', padding: '0.3rem', maxHeight: '260px', overflowY: 'auto', boxShadow: '0 -8px 30px rgba(0,0,0,0.55)' }}>
-                      <div style={{ fontSize: '0.56rem', color: '#4a5568', textTransform: 'uppercase', letterSpacing: '0.08em', padding: '0.25rem 0.5rem 0.35rem' }}>Switch hospital</div>
-                      {allGroups.map((g) => (
-                        <button key={g.group_id} onClick={() => { switchGroup(g); setHospitalSwitcherOpen(false); setActivePanel(null) }} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.4rem', width: '100%', textAlign: 'left', padding: '0.5rem 0.6rem', borderRadius: '7px', border: 'none', background: g.group_id === userGroupId ? 'rgba(230,57,70,0.14)' : 'transparent', color: g.group_id === userGroupId ? '#fca5a5' : '#cbd5e1', fontSize: '0.75rem', cursor: 'pointer' }} onMouseEnter={e => { if (g.group_id !== userGroupId) (e.currentTarget as HTMLButtonElement).style.background = 'rgba(255,255,255,0.05)' }} onMouseLeave={e => { if (g.group_id !== userGroupId) (e.currentTarget as HTMLButtonElement).style.background = 'transparent' }}>
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{g.group?.name}</span>
-                          {g.group_id === userGroupId && <span style={{ fontSize: '0.7rem', color: '#e63946', flexShrink: 0 }}>&#10003;</span>}
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                )}
-              </div>
-            ) : (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.8rem', color: '#94a3b8', marginBottom: '0.4rem', padding: '0.35rem 0.3rem' }}>
-                <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#22c55e', boxShadow: '0 0 6px rgba(34,197,94,0.8)', flexShrink: 0 }} />
-                {userGroupName}
-              </div>
-            )
-          )}
-          {userRole && (
-            <div style={{ fontSize: '0.6rem', color: '#4a5568', marginBottom: '0.3rem', textTransform: 'capitalize' }}>
-              {userRole}
-            </div>
-          )}
-          <div style={{ fontSize: '0.75rem', color: '#e2e8f0', marginBottom: '0.2rem', fontWeight: '500', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{displayName || user?.email?.split('@')[0]}</div>
-          <div style={{ fontSize: '0.6rem', color: '#4a5568', marginBottom: '0.5rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user?.email}</div>
-          <button onClick={() => setConfirmLogout(true)} style={{ width: '100%', padding: '0.7rem', borderRadius: '10px', border: 'none', background: '#e63946', color: '#ffffff', fontSize: '0.85rem', fontWeight: '600', cursor: 'pointer', letterSpacing: '0.02em' }}>Log out</button>
-          <button onClick={() => setShowDeleteAccount(true)} style={{ width: '100%', padding: '0.35rem', marginTop: '0.4rem', borderRadius: '6px', border: 'none', background: 'transparent', color: '#6b7280', fontSize: '0.68rem', cursor: 'pointer', textDecoration: 'underline' }}>Delete account</button>
-        </div>
+        </nav>
+        <button onClick={() => { setRailMenu(null); setProfileOpen(o => !o) }} aria-label="Your profile and settings" aria-haspopup="menu" aria-expanded={profileOpen} title={displayName || user?.email || 'Profile'}
+          style={{ position: 'relative', width: '44px', height: '44px', borderRadius: '50%', background: '#0a121d', border: `1px solid ${profileOpen ? 'rgba(255,77,90,0.95)' : 'rgba(94,234,255,0.5)'}`, boxShadow: profileOpen ? '0 0 14px rgba(255,77,90,0.5)' : 'none', color: profileOpen ? '#ff6b76' : '#5eeaff', fontSize: '1rem', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, marginTop: '0.5rem' }}>
+          {avatarLetter}
+          {userGroupName && <span style={{ position: 'absolute', right: '-1px', bottom: '-1px', width: '11px', height: '11px', borderRadius: '50%', background: '#22c55e', border: '2px solid #0d1117' }} />}
+          {isSuperOwner && reports.length > 0 && <span style={{ position: 'absolute', top: '-5px', right: '-7px', minWidth: '17px', height: '17px', borderRadius: '9px', background: '#e63946', color: 'white', fontSize: '0.6rem', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px', boxSizing: 'border-box' }}>{reports.length}</span>}
+        </button>
       </div>
+
+      {/* COMPUTER: pages of a section, next to its icon */}
+      {railMenu && (() => {
+        const g = NAV_GROUPS.find(x => x.key === railMenu.key)
+        if (!g) return null
+        return (
+          <>
+            <div onClick={() => setRailMenu(null)} style={{ position: 'fixed', inset: 0, zIndex: 110 }} />
+            <div role="menu" aria-label={g.key} style={{ position: 'fixed', left: '92px', top: `${Math.max(8, Math.min(railMenu.top - 6, (typeof window !== 'undefined' ? window.innerHeight : 800) - 60 - g.subs.length * 46))}px`, zIndex: 120, width: '210px', background: '#0d1117', border: '1px solid rgba(94,234,255,0.3)', borderRadius: '14px', padding: '0.35rem', boxShadow: '0 12px 40px rgba(0,0,0,0.6)', animation: 'fadeUp 0.12s ease' }}>
+              <div style={{ fontSize: '0.6rem', letterSpacing: '0.13em', color: '#64748b', padding: '0.35rem 0.75rem 0.15rem', textTransform: 'uppercase' }}>{g.key}</div>
+              {g.subs.map(sub => {
+                const locked = isLocked(sub.key)
+                const badge = locked ? 0 : subBadge(sub.key)
+                const on = activePanel === sub.key || (sub.key === 'Chat' && !activePanel && view === 'chat')
+                return (
+                  <button key={sub.key} role="menuitem" onClick={() => goTo(sub.key)} className="menu-item"
+                    style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', width: '100%', padding: '0.6rem 0.75rem', background: on ? 'rgba(255,77,90,0.08)' : 'transparent', border: 'none', borderRadius: '9px', cursor: 'pointer', fontSize: '0.9rem', color: locked ? '#5b6575' : on ? '#ff6b76' : '#e2e8f0', textAlign: 'left' }}>
+                    {sub.label}
+                    {locked && <LockBadge size={11} />}
+                    {badge > 0 && <span style={{ minWidth: '18px', height: '18px', borderRadius: '9px', background: sub.key === 'Equipment' ? '#f59e0b' : '#e63946', color: 'white', fontSize: '0.62rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '0 5px' }}>{badge}</span>}
+                  </button>
+                )
+              })}
+            </div>
+          </>
+        )
+      })()}
+
+      {/* PROFILE MENU (computer: from the avatar at the bottom of the bar; phone: from the avatar top left) */}
+      {profileOpen && (
+        <>
+          <div className="profile-shade" onClick={() => setProfileOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 115 }} />
+          <div className="profile-menu" role="menu" aria-label="Your profile" style={{ position: 'fixed', left: '92px', bottom: '12px', width: '300px', maxHeight: 'calc(100dvh - 24px)', overflowY: 'auto', zIndex: 120, background: '#0d1117', border: '1px solid rgba(94,234,255,0.35)', borderRadius: '16px', boxShadow: '0 0 30px rgba(94,234,255,0.12), 0 20px 60px rgba(0,0,0,0.7)', padding: '0.5rem', boxSizing: 'border-box', animation: 'fadeUp 0.14s ease' }}>
+            <div style={{ display: 'flex', gap: '0.7rem', alignItems: 'center', padding: '0.5rem 0.5rem 0.7rem', borderBottom: '1px solid rgba(255,255,255,0.07)', marginBottom: '0.25rem' }}>
+              <div style={{ width: '42px', height: '42px', borderRadius: '50%', background: '#0a121d', border: '1px solid rgba(94,234,255,0.5)', color: '#5eeaff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, flexShrink: 0 }}>{avatarLetter}</div>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ color: '#ffffff', fontWeight: 600, fontSize: '0.92rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{displayName || user?.email?.split('@')[0]}</div>
+                <div style={{ color: '#64748b', fontSize: '0.72rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user?.email}</div>
+                <span style={{ display: 'inline-block', marginTop: '3px', fontSize: '0.62rem', padding: '1px 7px', borderRadius: '8px', background: roleTag === 'Free' ? 'rgba(255,255,255,0.08)' : 'rgba(94,234,255,0.1)', color: roleTag === 'Free' ? '#94a3b8' : '#5eeaff', textTransform: 'capitalize' }}>{roleTag}</span>
+              </div>
+            </div>
+
+            {!userGroupId && !isSuperOwner && (
+              <button onClick={() => { setProfileOpen(false); setUpsell(true) }} style={{ display: 'block', width: 'calc(100% - 0.5rem)', margin: '0.3rem 0.25rem 0.4rem', textAlign: 'left', padding: '0.7rem 0.8rem', borderRadius: '12px', background: 'linear-gradient(160deg, rgba(94,234,255,0.1), #0d1117 60%)', border: '1px solid rgba(94,234,255,0.35)', cursor: 'pointer' }}>
+                <div style={{ color: '#ffffff', fontWeight: 700, fontSize: '0.86rem' }}>Bring COR to your hospital</div>
+                <div style={{ color: '#94a3b8', fontSize: '0.72rem', marginTop: '2px' }}>Unlock Team, Library and Charting for your department</div>
+              </button>
+            )}
+
+            {userGroupName && (
+              <>
+                <div className="pm-sec">Hospital</div>
+                {allGroups.length > 1 ? (
+                  <>
+                    <button onClick={() => setHospitalSwitcherOpen(o => !o)} className="pm-hosp" aria-expanded={hospitalSwitcherOpen}>
+                      <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#22c55e', boxShadow: '0 0 6px rgba(34,197,94,0.8)', flexShrink: 0 }} />
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{userGroupName}</span>
+                      <span style={{ marginLeft: 'auto', color: '#64748b', fontSize: '0.7rem', flexShrink: 0 }}>Switch {hospitalSwitcherOpen ? '▴' : '▾'}</span>
+                    </button>
+                    {hospitalSwitcherOpen && allGroups.map(g => (
+                      <button key={g.group_id} onClick={() => { switchGroup(g); setHospitalSwitcherOpen(false); setActivePanel(null); setProfileOpen(false) }} className="pm-item" style={{ paddingLeft: '1.6rem', color: g.group_id === userGroupId ? '#fca5a5' : '#cbd5e1' }}>
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{g.group?.name}</span>
+                        {g.group_id === userGroupId && <span style={{ marginLeft: 'auto', color: '#e63946' }}>&#10003;</span>}
+                      </button>
+                    ))}
+                  </>
+                ) : (
+                  <div className="pm-hosp" style={{ cursor: 'default' }}>
+                    <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#22c55e', boxShadow: '0 0 6px rgba(34,197,94,0.8)', flexShrink: 0 }} />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{userGroupName}</span>
+                  </div>
+                )}
+              </>
+            )}
+
+            {canManageHospital && (
+              <>
+                <div className="pm-sec">Manage this hospital</div>
+                {([['ControlCenter', '\u{1F4CA}', 'Control Center'], ['Admin', '\u2699\uFE0F', 'Admin'], ['Templates', '\u{1F4CB}', 'Templates']] as const).map(([key, ic, label]) => (
+                  <button key={key} role="menuitem" onClick={() => { setProfileOpen(false); openPanel(key) }} className="pm-item" style={{ color: activePanel === key ? '#ff6b76' : undefined }}>
+                    <span className="pm-ic">{ic}</span>{label}
+                  </button>
+                ))}
+              </>
+            )}
+
+            {isSuperOwner && (
+              <>
+                <div className="pm-sec">COR business</div>
+                {([['Users', '\u{1F465}', 'Users'], ['Reports', '\u26A0\uFE0F', 'Reports'], ['Brain', '\u{1F9E0}', 'COR Brain'], ['GlobalLib', '\u{1F310}', 'Global Library']] as const).map(([key, ic, label]) => (
+                  <button key={key} role="menuitem" onClick={() => { setProfileOpen(false); openPanel(key) }} className="pm-item" style={{ color: activePanel === key ? '#ff6b76' : undefined }}>
+                    <span className="pm-ic">{ic}</span>{label}
+                    {key === 'Reports' && reports.length > 0 && <span style={{ marginLeft: 'auto', minWidth: '18px', height: '18px', borderRadius: '9px', background: '#e63946', color: 'white', fontSize: '0.62rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '0 5px' }}>{reports.length}</span>}
+                  </button>
+                ))}
+              </>
+            )}
+
+            <div className="pm-sec">About COR</div>
+            {!userGroupId && <a role="menuitem" href="/welcome#demo" className="pm-item"><span className="pm-ic">&#9654;</span>See COR in action</a>}
+            <a role="menuitem" href="/trust" className="pm-item"><span className="pm-ic">&#128737;&#65039;</span>Why teams trust COR</a>
+            <a role="menuitem" href={userGroupId ? SHARE_COR_MAILTO : SEND_TO_CHIEF_MAILTO} className="pm-item"><span className="pm-ic">&#9993;&#65039;</span>{userGroupId ? 'Share COR with another hospital' : 'Send COR to my chief'}</a>
+
+            <div className="pm-sec">Account</div>
+            <div style={{ display: 'flex', gap: '1rem', padding: '0.35rem 0.75rem 0.2rem', fontSize: '0.8rem' }}>
+              <a href="/privacy" style={{ color: '#94a3b8' }}>Privacy</a>
+              <a href="/terms" style={{ color: '#94a3b8' }}>Terms</a>
+            </div>
+            <button onClick={() => { setProfileOpen(false); setConfirmLogout(true) }} style={{ width: 'calc(100% - 0.5rem)', margin: '0.5rem 0.25rem 0.1rem', padding: '0.7rem', borderRadius: '10px', border: 'none', background: '#e63946', color: '#ffffff', fontSize: '0.88rem', fontWeight: 600, cursor: 'pointer' }}>Log out</button>
+            <button onClick={() => { setProfileOpen(false); setShowDeleteAccount(true) }} style={{ width: '100%', padding: '0.4rem', borderRadius: '6px', border: 'none', background: 'transparent', color: '#6b7280', fontSize: '0.7rem', cursor: 'pointer', textDecoration: 'underline' }}>Delete account</button>
+          </div>
+        </>
+      )}
 
       {/* PANEL */}
       {activePanel && (
@@ -4141,8 +4160,12 @@ export default function Home() {
 
       {/* MAIN CHAT */}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', position: 'relative' }}>
-        {/* PHONE: account / settings (the full sidebar drawer: hospital switcher, management, log out) */}
-        <button className="mobile-hamburger" onClick={() => setSidebarOpen(!sidebarOpen)} style={{ display: 'none', position: 'absolute', top: 'calc(0.6rem + env(safe-area-inset-top))', left: '0.9rem', zIndex: 50, width: '42px', height: '42px', borderRadius: '50%', background: '#0a121d', border: '1px solid rgba(94,234,255,0.4)', boxShadow: '0 2px 10px rgba(0,0,0,0.4)', cursor: 'pointer', alignItems: 'center', justifyContent: 'center', color: '#5eeaff', fontSize: '0.95rem', fontWeight: 700 }} aria-label="Account and settings">{((displayName || user?.email || '?').trim()[0] || '?').toUpperCase()}</button>
+        {/* PHONE: your avatar opens the profile menu (hospital, management, log out) */}
+        <button className="mobile-hamburger" onClick={() => { setTabSheet(null); setProfileOpen(o => !o) }} aria-label="Your profile and settings" aria-haspopup="menu" aria-expanded={profileOpen} style={{ display: 'none', position: 'absolute', top: 'calc(0.6rem + env(safe-area-inset-top))', left: '0.9rem', zIndex: 50, width: '42px', height: '42px', borderRadius: '50%', background: '#0a121d', border: `1px solid ${profileOpen ? 'rgba(255,77,90,0.95)' : 'rgba(94,234,255,0.4)'}`, boxShadow: '0 2px 10px rgba(0,0,0,0.4)', cursor: 'pointer', alignItems: 'center', justifyContent: 'center', color: profileOpen ? '#ff6b76' : '#5eeaff', fontSize: '0.95rem', fontWeight: 700 }}>
+          {avatarLetter}
+          {userGroupName && <span style={{ position: 'absolute', right: '-1px', bottom: '-1px', width: '11px', height: '11px', borderRadius: '50%', background: '#22c55e', border: '2px solid #080b12' }} />}
+          {isSuperOwner && reports.length > 0 && <span style={{ position: 'absolute', top: '-5px', right: '-7px', minWidth: '17px', height: '17px', borderRadius: '9px', background: '#e63946', color: 'white', fontSize: '0.6rem', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px', boxSizing: 'border-box' }}>{reports.length}</span>}
+        </button>
 
         {/* NEW CHAT — start a fresh conversation (only when a chat is in progress) */}
         {/* TOP RIGHT: hospital name (phone only, like the mockup) · WhatsApp (owner) · New chat */}
@@ -4151,7 +4174,7 @@ export default function Home() {
             <span className="mobile-org" style={{ display: 'none', fontSize: '0.68rem', fontWeight: 500, letterSpacing: '0.14em', textTransform: 'uppercase', color: '#8b97a8', maxWidth: '36vw', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{userGroupName.replace(/\s+perfusion$/i, '')}</span>
           )}
           {user?.email === SUPER_OWNER_EMAIL && userGroupId && (
-            <button onClick={() => { setWhatsappMode(m => !m); setMessages([]); setActivePanel(null); setSidebarOpen(false) }} title="Talk only about your WhatsApp group chat (private to you)" style={{ padding: '0.4rem 0.8rem', borderRadius: '10px', background: whatsappMode ? '#25D366' : '#161b24', border: `1px solid ${whatsappMode ? '#25D366' : 'rgba(255,255,255,0.14)'}`, boxShadow: '0 2px 10px rgba(0,0,0,0.4)', cursor: 'pointer', color: whatsappMode ? '#062b16' : '#cbd5e1', fontSize: '0.78rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.35rem' }}>&#128172; {whatsappMode ? 'WhatsApp: ON' : 'WhatsApp'}</button>
+            <button onClick={() => { setWhatsappMode(m => !m); setMessages([]); setActivePanel(null) }} title="Talk only about your WhatsApp group chat (private to you)" style={{ padding: '0.4rem 0.8rem', borderRadius: '10px', background: whatsappMode ? '#25D366' : '#161b24', border: `1px solid ${whatsappMode ? '#25D366' : 'rgba(255,255,255,0.14)'}`, boxShadow: '0 2px 10px rgba(0,0,0,0.4)', cursor: 'pointer', color: whatsappMode ? '#062b16' : '#cbd5e1', fontSize: '0.78rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.35rem' }}>&#128172; {whatsappMode ? 'WhatsApp: ON' : 'WhatsApp'}</button>
           )}
           {messages.length > 0 && (
             <button onClick={startNewChat} title="Start a new chat" style={{ padding: '0.4rem 0.8rem', borderRadius: '10px', background: '#161b24', border: '1px solid rgba(255,255,255,0.14)', boxShadow: '0 2px 10px rgba(0,0,0,0.4)', cursor: 'pointer', color: '#cbd5e1', fontSize: '0.78rem', fontWeight: 500, display: 'flex', alignItems: 'center', gap: '0.3rem' }}>+ New chat</button>
@@ -4453,7 +4476,7 @@ export default function Home() {
             const active = activeGroup === g.key
             const locked = groupLocked(g)
             return (
-              <button key={g.key} onClick={() => { if (locked) { setUpsell(true); return } if (g.subs.length > 1 && g.key !== 'Ask') { setTabSheet(t => t === g.key ? null : g.key); return } goTo(g.target) }}
+              <button key={g.key} onClick={() => { if (locked) { setUpsell(true); return } if (g.subs.length > 1) { setProfileOpen(false); setTabSheet(t => t === g.key ? null : g.key); return } goTo(g.target) }}
                 aria-current={active ? 'page' : undefined}
                 style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '3px', background: 'transparent', border: 'none', cursor: 'pointer', padding: '0.1rem 0', minHeight: '48px' }}>
                 {active ? <NeonIcon name={g.key} size={36} active /> : (
@@ -4477,7 +4500,7 @@ export default function Home() {
               const locked = isLocked(sub.key)
               const badge = locked ? 0 : subBadge(sub.key)
               return (
-                <button key={sub.key} onClick={() => goTo(sub.key)} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', width: '100%', padding: '0.85rem 0.9rem', background: activePanel === sub.key ? 'rgba(255,77,90,0.08)' : 'transparent', border: 'none', borderRadius: '10px', cursor: 'pointer', fontSize: '0.95rem', color: locked ? '#4a5260' : activePanel === sub.key ? '#ff6b76' : '#e2e8f0', textAlign: 'left' }}>
+                <button key={sub.key} onClick={() => goTo(sub.key)} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', width: '100%', padding: '0.85rem 0.9rem', background: (activePanel === sub.key || (sub.key === 'Chat' && !activePanel && view === 'chat')) ? 'rgba(255,77,90,0.08)' : 'transparent', border: 'none', borderRadius: '10px', cursor: 'pointer', fontSize: '0.95rem', color: locked ? '#4a5260' : (activePanel === sub.key || (sub.key === 'Chat' && !activePanel && view === 'chat')) ? '#ff6b76' : '#e2e8f0', textAlign: 'left' }}>
                   {sub.label}
                   {locked && <LockBadge size={12} />}
                   {badge > 0 && <span style={{ minWidth: '18px', height: '18px', borderRadius: '9px', background: sub.key === 'Equipment' ? '#f59e0b' : '#e63946', color: 'white', fontSize: '0.65rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '0 5px' }}>{badge}</span>}
@@ -4502,11 +4525,12 @@ export default function Home() {
               </div>
             ))}
             <div style={{ display: 'flex', gap: '0.6rem', marginTop: '0.9rem' }}>
-              <a href={`mailto:?subject=${encodeURIComponent('COR for our perfusion department')}&body=${encodeURIComponent('I’ve been using COR, an AI assistant built for perfusionists. With our hospital on it, we’d get shared checklists, equipment tracking with expiration alerts, scheduling, and answers from our own protocols.\n\nTake a look: https://perfusion-bot.vercel.app/welcome')}`}
+              <a href={SEND_TO_CHIEF_MAILTO}
                 style={{ flex: 1, textAlign: 'center', padding: '0.7rem', borderRadius: '12px', background: '#e63946', color: '#fff', fontWeight: 700, fontSize: '0.86rem', textDecoration: 'none', boxShadow: '0 0 16px rgba(230,57,70,0.45)' }}>Send to my chief</a>
               <a href="/welcome#contact" style={{ flex: 1, textAlign: 'center', padding: '0.7rem', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.18)', color: '#cbd5e1', fontSize: '0.86rem', textDecoration: 'none' }}>Request a demo</a>
             </div>
-            <button onClick={() => setUpsell(false)} style={{ display: 'block', margin: '0.7rem auto 0', background: 'transparent', border: 'none', color: '#64748b', fontSize: '0.76rem', cursor: 'pointer' }}>Not now</button>
+            <a href="/trust" style={{ display: 'block', textAlign: 'center', marginTop: '0.8rem', color: '#5eeaff', fontSize: '0.8rem', textDecoration: 'none' }}>Why teams trust COR &rarr;</a>
+            <button onClick={() => setUpsell(false)} style={{ display: 'block', margin: '0.45rem auto 0', background: 'transparent', border: 'none', color: '#64748b', fontSize: '0.76rem', cursor: 'pointer' }}>Not now</button>
           </div>
         </div>
       )}
