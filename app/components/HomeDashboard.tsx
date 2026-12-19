@@ -6,7 +6,7 @@
 // The compact checklist taps through to the full tap-to-check card (TaskChecklist) for equipment lists.
 // Free users don't see this — their Home is the "Hello, I am COR" screen.
 
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import TaskChecklist from './TaskChecklist'
 import NeonIcon, { NeonName } from './NeonIcon'
 import type { CardData, CardTask, CardEquip } from '../lib/dailyTasks'
@@ -30,12 +30,6 @@ function greeting(): string {
   return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'
 }
 
-function itemsLeft(t: CardTask): number | null {
-  const g = t.equipment
-  if (!g || !g.checkable) return null
-  return g.items.filter(i => !i.checked).length
-}
-
 function Ring({ done, total, size = 96 }: { done: number; total: number; size?: number }) {
   const stroke = size > 60 ? 8 : 4
   const r = (size - stroke) / 2
@@ -54,14 +48,6 @@ function Ring({ done, total, size = 96 }: { done: number; total: number; size?: 
   )
 }
 
-function expiryStyle(e: CardEquip): { color: string; label: string; pct: number } {
-  if (e.noDate || e.needsDate) return { color: RED, label: 'No date', pct: 1 }
-  if (e.daysLeft < 0) return { color: RED, label: 'Expired', pct: 1 }
-  const label = e.daysLeft === 0 ? 'Today' : `${e.daysLeft} day${e.daysLeft === 1 ? '' : 's'}`
-  const color = e.daysLeft <= 7 ? '#f59e0b' : e.daysLeft <= 14 ? '#fbbf24' : CYAN
-  return { color, label, pct: Math.max(0.12, 1 - e.daysLeft / 30) }
-}
-
 export default function HomeDashboard({ groupId, groupName, userId, userEmail, userName, pinned, onOpenConversation, onQuick }: {
   groupId: string
   groupName?: string | null
@@ -73,19 +59,9 @@ export default function HomeDashboard({ groupId, groupName, userId, userEmail, u
   onQuick: (action: HomeAction) => void
 }) {
   const [card, setCard] = useState<CardData | null>(null)
-  const [loadError, setLoadError] = useState(false)
   const [cases, setCases] = useState<CaseRow[]>([])
-  const [full, setFull] = useState(false)       // full tap-to-check card open
-  const [busy, setBusy] = useState<string | null>(null)
   const [now, setNow] = useState(() => new Date())
 
-  const load = useCallback(() =>
-    fetch(`/api/daily-tasks?groupId=${encodeURIComponent(groupId)}`)
-      .then(r => r.json())
-      .then(j => { if (j.card) { setCard(j.card); setLoadError(false) } else setLoadError(true) })
-      .catch(() => setLoadError(true)), [groupId])
-
-  useEffect(() => { load() }, [load])
   useEffect(() => {
     let off = false
     fetch(`/api/cases?userId=${encodeURIComponent(userId || '')}`).then(r => r.json()).then(j => { if (!off) setCases((j.cases || []).slice(0, 3)) }).catch(() => {})
@@ -93,22 +69,8 @@ export default function HomeDashboard({ groupId, groupName, userId, userEmail, u
   }, [userId])
   useEffect(() => { const t = setInterval(() => setNow(new Date()), 60000); return () => clearInterval(t) }, [])
 
-  async function check(t: CardTask) {
-    if (t.equipment || t.status === 'done') { setFull(true); return }
-    if (busy) return
-    setBusy(t.code)
-    try {
-      const r = await fetch('/api/daily-tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'complete', groupId, taskCodes: [t.code] }) })
-      const j = await r.json().catch(() => ({}))
-      if (j.card) setCard(j.card)
-    } catch { /* leave as is */ }
-    setBusy(null)
-  }
-
   const all: CardTask[] = card ? [...card.overdue, ...card.daily, ...card.dueToday] : []
   const open = all.filter(t => t.status !== 'done').sort((a, b) => b.daysOverdue - a.daysOverdue)
-  const done = all.filter(t => t.status === 'done')
-  const shown = [...open, ...done].slice(0, 5)
   const left = card ? Math.max(card.total - card.done, 0) : 0
   const first = open[0]
   const lead = (t: CardTask) => /^check\s+/i.test(t.name) ? t.name.replace(/^check\s+/i, 'the ') : t.name.toLowerCase()
@@ -145,72 +107,15 @@ export default function HomeDashboard({ groupId, groupName, userId, userEmail, u
         </div>
       </div>
 
-      {/* Checklist + expiring */}
-      <div className="home-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '1rem' }}>
-        <div style={CARD}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div style={LABEL}>Today&rsquo;s checklist</div>
-            {card?.setUp && <div className="home-ring-small" style={{ display: 'none', marginLeft: 'auto', marginRight: '0.6rem', marginBottom: '0.6rem' }}><Ring done={card.done} total={card.total} size={44} /></div>}
-            {card?.setUp && <button onClick={() => setFull(f => !f)} style={{ background: 'none', border: 'none', color: '#64748b', fontSize: '0.72rem', cursor: 'pointer', marginBottom: '0.6rem' }}>{full ? 'Hide full list' : 'Open full list'}</button>}
+      {/* Today's checklist: progress wheel + the original tap-to-check card */}
+      <div style={CARD}>
+        <div className="home-check" style={{ display: 'flex', alignItems: 'flex-start', gap: '1.4rem' }}>
+          {card?.setUp && <div className="home-ring-big" style={{ paddingTop: '0.6rem' }}><Ring done={card.done} total={card.total} size={120} /></div>}
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <TaskChecklist groupId={groupId} userId={userId} userEmail={userEmail} userName={userName || undefined} initial={null} onChange={d => setCard(d as unknown as CardData)} />
           </div>
-          {!card ? (
-            <div style={{ color: '#64748b', fontSize: '0.85rem', padding: '1rem 0' }}>{loadError ? 'Couldn’t load today’s checklist.' : 'Loading…'}</div>
-          ) : !card.setUp ? (
-            <div style={{ color: '#64748b', fontSize: '0.85rem', padding: '1rem 0' }}>No daily checklist for this hospital yet.</div>
-          ) : (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '1.1rem' }}>
-              <div className="home-ring-big"><Ring done={card.done} total={card.total} /></div>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                {shown.map(t => {
-                  const isDone = t.status === 'done'
-                  const n = itemsLeft(t)
-                  const right = isDone ? (t.caption.split(' · ').pop() || '')
-                    : t.daysOverdue > 0 ? `${t.daysOverdue} day${t.daysOverdue === 1 ? '' : 's'} late`
-                    : n !== null ? `${n} left` : ''
-                  return (
-                    <button key={t.code} onClick={() => check(t)} disabled={busy === t.code} style={{ ...ROW, width: '100%', background: 'none', border: 'none', borderBottom: ROW.borderBottom, cursor: 'pointer', textAlign: 'left', opacity: busy === t.code ? 0.5 : 1 }}>
-                      <span style={{ width: 20, height: 20, borderRadius: 5, flexShrink: 0, border: isDone ? 'none' : `2px solid ${t.daysOverdue > 0 ? RED : 'rgba(148,163,184,0.6)'}`, background: isDone ? '#22c55e' : 'transparent', boxShadow: isDone ? '0 0 8px rgba(34,197,94,0.5)' : 'none' }} />
-                      <span style={{ flex: 1, minWidth: 0, fontSize: '0.92rem', color: isDone ? '#64748b' : '#f1f5f9', textDecoration: isDone ? 'line-through' : 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.name}</span>
-                      {right && <span style={{ fontSize: '0.74rem', flexShrink: 0, fontWeight: t.daysOverdue > 0 ? 700 : 500, color: t.daysOverdue > 0 && !isDone ? RED : '#94a3b8' }}>{right}</span>}
-                    </button>
-                  )
-                })}
-                {all.length > shown.length && <div style={{ fontSize: '0.72rem', color: '#64748b', paddingTop: '0.45rem' }}>+{all.length - shown.length} more in the full list</div>}
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div style={CARD}>
-          <div style={{ ...LABEL, color: RED }}>Expiring in 30 days</div>
-          {!card ? <div style={{ color: '#64748b', fontSize: '0.85rem', padding: '1rem 0' }}>Loading…</div>
-            : card.expiring.length === 0 ? <div style={{ color: '#64748b', fontSize: '0.85rem', padding: '1rem 0' }}>Nothing expires in the next 30 days.</div>
-            : card.expiring.slice(0, 5).map(e => {
-              const s = expiryStyle(e)
-              return (
-                <button key={e.id} onClick={() => onQuick('equipment')} style={{ display: 'block', width: '100%', background: 'none', border: 'none', padding: '0.45rem 0 0.35rem', cursor: 'pointer', textAlign: 'left' }}>
-                  <span style={{ display: 'flex', justifyContent: 'space-between', gap: '0.6rem', fontSize: '0.9rem', color: '#f1f5f9' }}>
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{e.item}{e.location ? ` · ${e.location}` : ''}</span>
-                    <span style={{ color: s.color, fontWeight: 700, fontSize: '0.76rem', flexShrink: 0 }}>{s.label}</span>
-                  </span>
-                  <span style={{ display: 'block', height: 4, borderRadius: 4, background: 'rgba(148,163,184,0.12)', marginTop: '0.4rem' }}>
-                    <span style={{ display: 'block', height: '100%', width: `${Math.round(s.pct * 100)}%`, borderRadius: 4, background: s.color, boxShadow: `0 0 8px ${s.color}` }} />
-                  </span>
-                </button>
-              )
-            })}
-          {card && card.expiring.length > 5 && <div style={{ fontSize: '0.72rem', color: '#64748b', paddingTop: '0.4rem' }}>+{card.expiring.length - 5} more</div>}
         </div>
       </div>
-
-      {full && card?.setUp && (
-        <div style={{ ...CARD, padding: '0.4rem' }}>
-          <TaskChecklist groupId={groupId} userId={userId} userEmail={userEmail} userName={userName || undefined} initial={card} />
-          <div style={{ textAlign: 'center', padding: '0.4rem' }}>
-            <button onClick={() => { setFull(false); load() }} style={{ background: 'none', border: '1px solid rgba(94,234,255,0.3)', color: CYAN, borderRadius: 10, padding: '0.4rem 0.9rem', fontSize: '0.78rem', cursor: 'pointer' }}>Done</button>
-          </div>
-        </div>
-      )}
 
       {/* Recent cases + pinned answers */}
       <div className="home-grid home-secondary" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '1rem' }}>

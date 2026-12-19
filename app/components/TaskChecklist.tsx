@@ -215,14 +215,16 @@ const btn = (kind: 'primary' | 'plain' | 'danger'): React.CSSProperties => ({
 })
 
 // ── Card ───────────────────────────────────────────────────────
-export default function TaskChecklist({ groupId, userId, userEmail, userName, initial }: {
+export default function TaskChecklist({ groupId, userId, userEmail, userName, initial, onChange }: {
   groupId: string | null
   userId?: string | null
   userEmail?: string | null
   userName?: string | null
   initial?: CardData | null
+  onChange?: (data: CardData) => void   // Home dashboard: keeps its progress wheel and greeting in step
 }) {
   const [data, setData] = useState<CardData | null>(initial || null)
+  useEffect(() => { if (data && onChange) onChange(data) }, [data, onChange])
   const [busy, setBusy] = useState<string | null>(null)
   const [note, setNote] = useState<{ text: string; ok: boolean } | null>(null)
   const [loadError, setLoadError] = useState('')
