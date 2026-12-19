@@ -92,7 +92,8 @@ export default function HomeDashboard({ groupId, groupName, userId, userEmail, u
     <div className="home-dash" style={{ maxWidth: '980px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1rem', paddingBottom: '0.5rem' }}>
       {/* Greeting */}
       <div className="home-head" style={{ display: 'flex', alignItems: 'center', gap: '1.1rem' }}>
-        <img className="home-corh" src="/cor-h.webp" alt="COR-H" style={{ height: '120px', width: 'auto', flexShrink: 0, filter: 'drop-shadow(0 0 14px rgba(94,234,255,0.35))', animation: 'bob 2.6s ease-in-out infinite' }} />
+        {/* COR-H hovering (keyed from the Kling video, 30 s seamless loop; it floats on its own, so no CSS bob) */}
+        <img className="home-corh" src="/cor-h-hover.webp" alt="COR-H" style={{ height: '132px', width: 'auto', flexShrink: 0, filter: 'drop-shadow(0 0 14px rgba(94,234,255,0.35))' }} />
         <div style={{ minWidth: 0 }}>
           <div className="home-date" style={{ fontSize: '0.72rem', letterSpacing: '0.16em', color: '#94a3b8', fontWeight: 600, textTransform: 'uppercase' }}>{dateLine}</div>
           <div className="home-title" style={{ fontSize: '2rem', fontWeight: 800, color: '#f8fafc', margin: '0.25rem 0 0.55rem', letterSpacing: '-0.01em', lineHeight: 1.15 }}>

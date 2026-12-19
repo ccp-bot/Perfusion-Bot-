@@ -2474,7 +2474,7 @@ export default function Home() {
           .mobile-tabbar { display: flex !important; }
           .home-grid { grid-template-columns: minmax(0, 1fr) !important; }
           .home-secondary { display: none !important; }
-          .home-corh { height: 84px !important; }
+          .home-corh { height: 96px !important; }
           .home-title { font-size: 1.3rem !important; margin-bottom: 0.3rem !important; }
           .home-date { display: none; }
           .home-says { font-size: 0.8rem !important; padding: 0.4rem 0.7rem !important; }
