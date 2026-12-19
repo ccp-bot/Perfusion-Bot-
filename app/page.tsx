@@ -4363,6 +4363,7 @@ export default function Home() {
                 rows={1}
                 style={{ width: '100%', padding: '0.75rem 2.6rem 0.75rem 0.35rem', borderRadius: '18px', border: 'none', background: 'transparent', color: '#e2e8f0', fontSize: '0.88rem', outline: 'none', boxSizing: 'border-box', transition: 'border-color 0.2s ease', resize: 'none', overflow: 'hidden', minHeight: '42px', maxHeight: '120px', fontFamily: 'inherit', lineHeight: '1.4' }}
                 ref={taRef}
+                onFocus={() => { if (view === 'home') { setView('chat'); setActivePanel(null) } }}
               />
               {/* Custom placeholder: shows the FULL text (wraps to a 2nd line if needed) and stays
                   vertically centered because the box is sized to it (see the sizing effect above). */}
