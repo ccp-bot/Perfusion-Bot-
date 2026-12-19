@@ -378,10 +378,15 @@ export default function Home() {
   // Fetch group membership when user is set
   useEffect(() => {
     if (!user) return
-    async function fetchGroup() {
+    let cancelled = false
+    // Retries: when the database is slow the first call can fail, which used to leave a hospital
+    // member on the free-tier Home screen until they reloaded.
+    async function fetchGroup(attempt = 0) {
       try {
         const res = await fetch(`/api/groups?userId=${user.id}&email=${encodeURIComponent(user.email)}`)
+        if (!res.ok) throw new Error(`groups ${res.status}`)
         const data = await res.json()
+        if (cancelled) return
         if (data.memberships && data.memberships.length > 0) {
           setAllGroups(data.memberships)
           const m = data.memberships[0]
@@ -389,9 +394,12 @@ export default function Home() {
           setUserGroupId(m.group_id)
           setUserGroupName(m.group?.name || null)
         }
-      } catch { /* no group yet */ }
+      } catch {
+        if (!cancelled && attempt < 4) setTimeout(() => fetchGroup(attempt + 1), 1500 * (attempt + 1))
+      }
     }
     fetchGroup()
+    return () => { cancelled = true }
   }, [user])
 
   // Load logbook/case-note fields: personal (localStorage) override > group template > defaults.
@@ -4122,9 +4130,6 @@ export default function Home() {
                 <div style={{ textAlign: 'center', paddingTop: '3rem' }}>
                   <div className="idle-title" style={{ fontSize: '1.5rem', fontWeight: '300', color: '#e2e8f0', marginBottom: '0.5rem', letterSpacing: '-0.02em' }}>Hello, I am <span style={{ color: '#e63946', fontWeight: '700' }}>COR</span></div>
                   <div style={{ fontSize: '0.88rem', color: '#4a5568', lineHeight: '1.6' }}>Your cardiovascular perfusion assistant.<br/>Ask me anything about CPB, ECMO, or perfusion guidelines.</div>
-                  <button onClick={() => setUpsell(true)} style={{ marginTop: '1.1rem', display: 'inline-flex', alignItems: 'center', gap: '0.5rem', padding: '0.5rem 0.9rem', borderRadius: '12px', border: '1px dashed rgba(94,234,255,0.35)', background: 'rgba(94,234,255,0.04)', color: '#94a3b8', fontSize: '0.78rem', cursor: 'pointer' }}>
-                    <LockBadge size={12} /><span><span style={{ color: '#5eeaff', fontWeight: 700 }}>Team</span> and <span style={{ color: '#5eeaff', fontWeight: 700 }}>Library</span> unlock when your hospital joins COR</span>
-                  </button>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', paddingBottom: '1rem' }}>
                   <div className="idle-gif" style={{ width: '500px', maxWidth: '90vw', aspectRatio: '800 / 375', overflow: 'hidden' }}>
