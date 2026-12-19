@@ -2381,7 +2381,8 @@ export default function Home() {
   }
 
   async function signOut() {
-    await supabase.auth.signOut()
+    // This device only: signing out on one phone or computer leaves your other devices signed in.
+    await supabase.auth.signOut({ scope: 'local' })
     window.location.href = '/login'
   }
 
