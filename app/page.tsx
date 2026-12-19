@@ -4,6 +4,8 @@ import { useState, useRef, useEffect } from 'react'
 import { supabase } from './lib/supabase'
 import CorThinking from './CorThinking'
 import TaskChecklist from './components/TaskChecklist'
+import NeonIcon, { NeonGlyph, LockBadge, NeonName } from './components/NeonIcon'
+import HomeDashboard from './components/HomeDashboard'
 import { isTodayListRequest } from './lib/todoIntent'
 import { isAndroidApp, shareFileAndroid, shareUrlAndroid, printHtmlAndroid } from './lib/nativeFile'
 import { openApiDownload } from './lib/apiDownload'
@@ -96,21 +98,21 @@ function getMonday(d: Date): Date {
   return new Date(d.getFullYear(), d.getMonth(), diff)
 }
 
-const SIDEBAR_ITEMS = [
-  { key: 'History', emoji: null, image: '/History.Icon.png', label: 'History' },
-  { key: 'Logbook', emoji: null, image: '/Logbook.icon.png', label: 'Logbook' },
-  { key: 'Notes', emoji: null, image: '/CaseNotes.Icon.png', label: 'Notes' },
-  { key: 'Protocol', emoji: null, image: '/Protocol.Icon.png', label: 'Protocol' },
-  { key: 'Policy', emoji: null, image: '/Policy.Icon.png', label: 'Policy' },
-  { key: 'Equipment', emoji: null, image: '/Equipment.Icon.png', label: 'Equipment' },
-  { key: 'Checklists', emoji: null, image: '/Checkmark.Icon.png', label: 'Checklists' },
-  { key: 'Charting', emoji: null, image: '/Chart.Icon.png', label: 'Charting' },
-  { key: 'Schedule', emoji: null, image: '/Schedule.Icon.png', label: 'Schedule' },
-]
 
 // Tier 1 (no hospital group): only these knowledge-base icons are available.
 // Tier 2 (linked to a hospital group) and the super owner see everything.
 const TIER1_ITEMS = ['History', 'Logbook', 'Notes']
+
+// Dec 2026 redesign: the 9 items grouped under 5 sections. 'Home' and 'Chat' are views, the rest open
+// the same panels/pages as before. Free users (Tier 1) see every item; the ones they can't use are locked.
+const NAV_GROUPS: { key: NeonName; subs: { key: string; label: string }[]; target: string }[] = [
+  { key: 'Home', subs: [], target: 'Home' },
+  { key: 'Ask', subs: [{ key: 'Chat', label: 'Chat' }, { key: 'History', label: 'History' }], target: 'Chat' },
+  { key: 'Log', subs: [{ key: 'Logbook', label: 'Logbook' }, { key: 'Notes', label: 'Notes' }, { key: 'Charting', label: 'Charting' }], target: 'Logbook' },
+  { key: 'Team', subs: [{ key: 'Checklists', label: 'Checklists' }, { key: 'Equipment', label: 'Equipment' }, { key: 'Schedule', label: 'Schedule' }], target: 'Checklists' },
+  { key: 'Library', subs: [{ key: 'Protocol', label: 'Protocol' }, { key: 'Policy', label: 'Policy' }], target: 'Protocol' },
+]
+const FREE_KEYS = ['Home', 'Chat', ...TIER1_ITEMS]
 
 // Rotating, perfusion-themed prompts shown in the empty chat input box.
 const COR_PLACEHOLDERS = [
@@ -164,6 +166,10 @@ export default function Home() {
   const [conversations, setConversations] = useState<any[]>([])
   const [savingHistory, setSavingHistory] = useState(false)
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [view, setView] = useState<'home' | 'chat'>('home')   // Home screen vs the chat
+  const [plusMenu, setPlusMenu] = useState(false)             // "+" menu in the input bar
+  const [upsell, setUpsell] = useState(false)                 // "Bring COR to your hospital" (free tier)
+  const [tabSheet, setTabSheet] = useState<NeonName | null>(null)  // phone: sub-items of a tab
   const [userRole, setUserRole] = useState<string | null>(null)
   const [userGroupId, setUserGroupId] = useState<string | null>(null)
   const [userGroupName, setUserGroupName] = useState<string | null>(null)
@@ -930,12 +936,14 @@ export default function Home() {
   }
 
   function loadConversation(conv: any) {
+    setView('chat')
     setMessages(conv.messages || [])
     currentConvIdRef.current = conv.id   // keep adding to this same entry
     setActivePanel(null)
   }
 
   function startNewChat() {
+    setView('chat')
     setMessages([])
     currentConvIdRef.current = null   // next message starts a fresh entry
     setActivePanel(null)
@@ -1969,6 +1977,8 @@ export default function Home() {
 
   async function sendMessage() {
     if (!input.trim() && !attachedImage) return
+    setView('chat')
+    setPlusMenu(false)
 
     // "What do I need to do today?" always shows the checklist — it skips WhatsApp mode and an open case log
     // (the case log picks up again with the next message).
@@ -2353,6 +2363,28 @@ export default function Home() {
 
   // Tier 2 = linked to a hospital group (or the super owner). Tier 1 = everyone else.
   const hasFullAccess = !!userGroupId || user?.email === SUPER_OWNER_EMAIL
+  const isLocked = (key: string) => !hasFullAccess && !FREE_KEYS.includes(key)
+  // Open a nav item: Home / Chat are views; Schedule and Charting are pages; everything else is a panel.
+  function goTo(key: string) {
+    setTabSheet(null)
+    setSidebarOpen(false)
+    if (isLocked(key)) { setUpsell(true); return }
+    if (key === 'Home') { setView('home'); setActivePanel(null); return }
+    if (key === 'Chat') { setView('chat'); setActivePanel(null); return }
+    if (key === 'Schedule') { window.location.href = '/schedule'; return }
+    if (key === 'Charting') { window.location.href = '/chart'; return }
+    if (activePanel !== key) openPanel(key)
+  }
+  // Which of the 5 sections is "where you are" (glows red).
+  const activeGroup: NeonName = (() => {
+    if (activePanel) {
+      const g = NAV_GROUPS.find(g => g.subs.some(s => s.key === activePanel))
+      if (g) return g.key
+    }
+    return view === 'home' ? 'Home' : 'Ask'
+  })()
+  const groupLocked = (g: { subs: { key: string }[]; key: string }) => g.subs.length > 0 && g.subs.every(s => isLocked(s.key))
+  const subBadge = (key: string) => key === 'Equipment' ? inventoryItems.filter((inv: any) => inv.quantity <= 2).length : (unreadCounts[key] || 0)
   const fieldInputStyle = { width: '100%', padding: '0.45rem 0.7rem', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)', color: '#e2e8f0', fontSize: '0.78rem', outline: 'none', boxSizing: 'border-box' as const }
 
   return (
@@ -2380,15 +2412,21 @@ export default function Home() {
         ::-webkit-scrollbar-thumb { background: #2d3748; border-radius: 2px; }
         .app-root { height: 100vh; height: 100dvh; }
         /* The in-app mic is only useful on desktop (mouse). Phones/tablets use the keyboard's dictation. */
-        @media (pointer: coarse) { .desktop-only-mic { display: none !important; } .chat-input { padding-right: 1.1rem !important; } }
+        @media (pointer: coarse) { .desktop-only-mic { display: none !important; } .chat-input { padding-right: 0.5rem !important; } .send-touch-only { display: flex !important; } }
+        .plus-item:hover { background: rgba(255,255,255,0.05) !important; }
+        .nav-sub:hover { color: #e2e8f0 !important; }
         @media (max-width: 768px) {
           .desktop-sidebar { display: none !important; }
           .desktop-sidebar.mobile-open { display: flex !important; position: fixed !important; top: 0 !important; left: 0 !important; bottom: 0 !important; width: 220px !important; z-index: 100 !important; }
           .sidebar-overlay { display: block !important; }
           .mobile-hamburger { display: flex !important; }
+          .mobile-tabbar { display: flex !important; }
+          .home-quick { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+          .home-corh { height: 72px !important; }
+          .home-title { font-size: 1.25rem !important; }
           .slide-panel { position: fixed !important; top: 0 !important; left: 0 !important; bottom: 0 !important; width: 100% !important; z-index: 90 !important; }
           .chat-area { padding: calc(env(safe-area-inset-top, 0px) + 3.9rem) 0.9rem 0.5rem !important; }
-          .input-bar { padding: 0.5rem 0.75rem calc(0.75rem + env(safe-area-inset-bottom)) !important; }
+          .input-bar { padding: 0.5rem 0.75rem 0.5rem !important; }
           .input-wrapper { max-width: 100% !important; }
           .msg-max-width { max-width: 85% !important; font-size: 1rem !important; }
           .idle-gif { width: 280px !important; }
@@ -2472,7 +2510,7 @@ export default function Home() {
       <div className={`desktop-sidebar${sidebarOpen ? ' mobile-open' : ''}`} style={{ width: '200px', background: '#0d1117', borderRight: '1px solid rgba(255,255,255,0.06)', display: 'flex', flexDirection: 'column', flexShrink: 0, zIndex: 100 }}>
         <div style={{ padding: '1.25rem 1rem 1rem', borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '0.25rem' }}>
-            <img src="/RotatingHeart.gif" alt="COR" style={{ width: '75px', height: '75px', objectFit: 'contain' }} />
+            <img src="/RotatingHeart.webp" alt="COR" style={{ width: '75px', height: '75px', objectFit: 'contain' }} />
             <div>
               <div style={{ fontWeight: '700', fontSize: '1rem', color: '#ffffff', letterSpacing: '0.05em' }}>COR</div>
               <div style={{ fontSize: '0.6rem', color: '#4a5568', letterSpacing: '0.08em', textTransform: 'uppercase' }}>Perfusion AI</div>
@@ -2480,31 +2518,37 @@ export default function Home() {
           </div>
         </div>
         <div style={{ padding: '0.75rem 0.5rem', flex: 1, overflowY: 'auto', minHeight: 0 }}>
-          <div style={{ fontSize: '0.6rem', color: '#4a5568', letterSpacing: '0.12em', textTransform: 'uppercase', padding: '0 0.5rem', marginBottom: '0.5rem' }}>Knowledge Base</div>
-          {SIDEBAR_ITEMS.filter(item => hasFullAccess || TIER1_ITEMS.includes(item.key)).map(item => (
-            <button
-              key={item.key}
-              onClick={() => { if (item.key === 'Schedule') { window.location.href = '/schedule'; return } if (item.key === 'Charting') { window.location.href = '/chart'; return } openPanel(item.key); setSidebarOpen(false) }}
-              className={`sidebar-btn${activePanel === item.key ? ' active' : ''}`}
-              style={{ width: '100%', padding: '0.6rem 0.75rem', borderRadius: '8px', background: 'transparent', border: '1px solid transparent', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '10px', transition: 'all 0.15s ease', marginBottom: '2px', textAlign: 'left' }}
-            >
-              <span style={{ fontSize: '1rem', width: '50px', textAlign: 'center', flexShrink: 0 }}>
-                {item.image
-                  ? <img src={item.image} alt={item.label} style={{ width: '50px', height: '50px', objectFit: 'contain', verticalAlign: 'middle' }} />
-                  : item.emoji}
-              </span>
-              <span style={{ fontSize: '0.82rem', color: activePanel === item.key ? '#e63946' : '#94a3b8', fontWeight: activePanel === item.key ? '600' : '400', position: 'relative' }}>
-                {item.label}
-                {unreadCounts[item.key] > 0 && (
-                  <span style={{ position: 'absolute', top: '-6px', right: '-16px', minWidth: '16px', height: '16px', borderRadius: '8px', background: '#e63946', color: 'white', fontSize: '0.6rem', fontWeight: '700', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px', boxSizing: 'border-box' }}>{unreadCounts[item.key]}</span>
-                )}
-                {item.key === 'Equipment' && inventoryItems.filter((inv: any) => inv.quantity <= 2).length > 0 && (
-                  <span style={{ position: 'absolute', top: '-6px', right: '-16px', minWidth: '16px', height: '16px', borderRadius: '8px', background: '#f59e0b', color: 'white', fontSize: '0.6rem', fontWeight: '700', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px', boxSizing: 'border-box' }}>{inventoryItems.filter((inv: any) => inv.quantity <= 2).length}</span>
-                )}
-              </span>
-              {activePanel === item.key && !unreadCounts[item.key] && <div style={{ marginLeft: 'auto', width: '4px', height: '4px', borderRadius: '50%', background: '#e63946', flexShrink: 0 }} />}
-            </button>
-          ))}
+          {NAV_GROUPS.map(g => {
+            const active = activeGroup === g.key
+            const locked = groupLocked(g)
+            return (
+              <div key={g.key} style={{ marginBottom: '0.35rem' }}>
+                <button
+                  onClick={() => goTo(g.target)}
+                  className="sidebar-btn nav-group"
+                  title={locked ? 'Unlocks when your hospital joins COR' : undefined}
+                  style={{ width: '100%', padding: '0.4rem 0.6rem', borderRadius: '10px', background: active ? 'rgba(255,77,90,0.07)' : 'transparent', border: active ? '1px solid rgba(255,77,90,0.35)' : '1px solid transparent', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '12px', transition: 'all 0.15s ease' }}
+                >
+                  <NeonIcon name={g.key} size={34} active={active} locked={locked} />
+                  <span style={{ fontSize: '0.86rem', color: active ? '#ff6b76' : locked ? '#5b6575' : '#cbd5e1', fontWeight: active ? 700 : 500 }}>{g.key}</span>
+                </button>
+                {g.subs.map(sub => {
+                  const subLocked = isLocked(sub.key)
+                  const subActive = activePanel === sub.key || (sub.key === 'Chat' && !activePanel && view === 'chat')
+                  const badge = subLocked ? 0 : subBadge(sub.key)
+                  return (
+                    <button key={sub.key} onClick={() => goTo(sub.key)} className="nav-sub"
+                      style={{ display: 'flex', alignItems: 'center', gap: '6px', width: '100%', textAlign: 'left', padding: '0.28rem 0.5rem 0.28rem 58px', background: 'transparent', border: 'none', cursor: 'pointer', fontSize: '0.76rem', color: subLocked ? '#3e4654' : subActive ? '#f1f5f9' : '#7b8798', fontWeight: subActive ? 600 : 400 }}>
+                      {sub.label}
+                      {subLocked && <LockBadge size={10} />}
+                      {badge > 0 && <span style={{ minWidth: '16px', height: '16px', borderRadius: '8px', background: sub.key === 'Equipment' ? '#f59e0b' : '#e63946', color: 'white', fontSize: '0.6rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px', boxSizing: 'border-box' }}>{badge}</span>}
+                      {subActive && <span style={{ marginLeft: 'auto', width: '4px', height: '4px', borderRadius: '50%', background: '#ff4d5a' }} />}
+                    </button>
+                  )
+                })}
+              </div>
+            )
+          })}
           {(userRole === 'owner' || userRole === 'admin' || (!userRole && user?.email === SUPER_OWNER_EMAIL)) && (
             <>
               <div style={{ fontSize: '0.6rem', color: '#4a5568', letterSpacing: '0.12em', textTransform: 'uppercase', padding: '0 0.5rem', marginTop: '0.75rem', marginBottom: '0.5rem' }}>Management</div>
@@ -4041,8 +4085,8 @@ export default function Home() {
 
       {/* MAIN CHAT */}
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', position: 'relative' }}>
-        {/* MOBILE HAMBURGER */}
-        <button className="mobile-hamburger" onClick={() => setSidebarOpen(!sidebarOpen)} style={{ display: 'none', position: 'absolute', top: 'calc(0.6rem + env(safe-area-inset-top))', left: '0.9rem', zIndex: 50, width: '42px', height: '42px', borderRadius: '10px', background: '#161b24', border: '1px solid rgba(255,255,255,0.14)', boxShadow: '0 2px 10px rgba(0,0,0,0.4)', cursor: 'pointer', alignItems: 'center', justifyContent: 'center', color: '#cbd5e1', fontSize: '1.45rem' }}>☰</button>
+        {/* PHONE: account / settings (the full sidebar drawer: hospital switcher, management, log out) */}
+        <button className="mobile-hamburger" onClick={() => setSidebarOpen(!sidebarOpen)} style={{ display: 'none', position: 'absolute', top: 'calc(0.6rem + env(safe-area-inset-top))', left: '0.9rem', zIndex: 50, width: '42px', height: '42px', borderRadius: '50%', background: '#0a121d', border: '1px solid rgba(94,234,255,0.4)', boxShadow: '0 2px 10px rgba(0,0,0,0.4)', cursor: 'pointer', alignItems: 'center', justifyContent: 'center', color: '#5eeaff', fontSize: '0.95rem', fontWeight: 700 }} aria-label="Account and settings">{((displayName || user?.email || '?').trim()[0] || '?').toUpperCase()}</button>
 
         {/* NEW CHAT — start a fresh conversation (only when a chat is in progress) */}
         {messages.length > 0 && (
@@ -4056,6 +4100,40 @@ export default function Home() {
         )}
 
         <div className="chat-area" style={{ flex: 1, overflowY: 'auto', padding: '3.4rem 2rem 1rem' }}>
+          {view === 'home' && !whatsappMode ? (
+            userGroupId ? (
+              <HomeDashboard
+                groupId={userGroupId}
+                groupName={userGroupName}
+                userId={user?.id}
+                userEmail={user?.email}
+                userName={displayName}
+                pinned={conversations.filter((c: any) => c.pinned)}
+                onOpenConversation={loadConversation}
+                onQuick={a => {
+                  if (a === 'ask') { setView('chat'); setActivePanel(null); setTimeout(() => taRef.current?.focus(), 50) }
+                  else if (a === 'logcase') { setInput('log a case'); setTimeout(() => sendMessage(), 0) }
+                  else if (a === 'equipment') goTo('Equipment')
+                  else goTo('Schedule')
+                }}
+              />
+            ) : (
+              <div className="idle-container" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'space-between', height: '100%', minHeight: '400px' }}>
+                <div style={{ textAlign: 'center', paddingTop: '3rem' }}>
+                  <div className="idle-title" style={{ fontSize: '1.5rem', fontWeight: '300', color: '#e2e8f0', marginBottom: '0.5rem', letterSpacing: '-0.02em' }}>Hello, I am <span style={{ color: '#e63946', fontWeight: '700' }}>COR</span></div>
+                  <div style={{ fontSize: '0.88rem', color: '#4a5568', lineHeight: '1.6' }}>Your cardiovascular perfusion assistant.<br/>Ask me anything about CPB, ECMO, or perfusion guidelines.</div>
+                  <button onClick={() => setUpsell(true)} style={{ marginTop: '1.1rem', display: 'inline-flex', alignItems: 'center', gap: '0.5rem', padding: '0.5rem 0.9rem', borderRadius: '12px', border: '1px dashed rgba(94,234,255,0.35)', background: 'rgba(94,234,255,0.04)', color: '#94a3b8', fontSize: '0.78rem', cursor: 'pointer' }}>
+                    <LockBadge size={12} /><span><span style={{ color: '#5eeaff', fontWeight: 700 }}>Team</span> and <span style={{ color: '#5eeaff', fontWeight: 700 }}>Library</span> unlock when your hospital joins COR</span>
+                  </button>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', paddingBottom: '1rem' }}>
+                  <div className="idle-gif" style={{ width: '500px', maxWidth: '90vw', aspectRatio: '800 / 375', overflow: 'hidden' }}>
+                    <img src="/CORx3Dance.webp" alt="COR dancing" style={{ width: '100%', display: 'block' }} />
+                  </div>
+                </div>
+              </div>
+            )
+          ) : (<>
           {messages.length === 0 && whatsappMode && (
             <div style={{ maxWidth: '520px', margin: '3.5rem auto 0', textAlign: 'center' }}>
               <div style={{ fontSize: '2.2rem', marginBottom: '0.5rem' }}>&#128172;</div>
@@ -4077,7 +4155,7 @@ export default function Home() {
               </div>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', paddingBottom: '1rem' }}>
                 <div className="idle-gif" style={{ width: '500px', maxWidth: '90vw', aspectRatio: '800 / 375', overflow: 'hidden' }}>
-                  <img src="/CORx3Dance.gif" alt="COR dancing" style={{ width: '100%', display: 'block' }} />
+                  <img src="/CORx3Dance.webp" alt="COR dancing" style={{ width: '100%', display: 'block' }} />
                 </div>
               </div>
             </div>
@@ -4157,6 +4235,7 @@ export default function Home() {
                 {m.role === 'assistant' && !(m.content || '').includes('\u2063') && (
                   <div style={{ marginTop: '0.55rem' }}>
                     <button onClick={() => openReportModal(i)} title="Report a wrong answer to the COR team" style={{ background: 'transparent', border: 'none', fontSize: '0.7rem', cursor: 'pointer', padding: 0, display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}><span style={{ color: '#f59e0b', fontSize: '0.82rem' }}>&#9888;</span><span style={{ color: '#94a3b8' }}>Something&rsquo;s wrong</span></button>
+                    <button onClick={openTeachModal} title="Teach COR a rule or correction" style={{ background: 'transparent', border: 'none', fontSize: '0.7rem', cursor: 'pointer', padding: 0, marginLeft: '0.9rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem', color: '#94a3b8' }}><NeonGlyph name="Teach" size={13} />Teach COR</button>
                   </div>
                 )}
               </div>
@@ -4167,6 +4246,7 @@ export default function Home() {
               <CorThinking />
             </div>
           )}
+          </>)}
           <div ref={bottomRef} />
         </div>
 
@@ -4256,9 +4336,24 @@ export default function Home() {
               <button onClick={() => { setAttachedImage(null); setAttachedImageName('') }} style={{ background: 'transparent', border: 'none', color: '#4a5568', cursor: 'pointer', fontSize: '0.85rem', lineHeight: 1 }}>✕</button>
             </div>
           )}
-          <div className="input-wrapper" style={{ display: 'flex', gap: '0.6rem', maxWidth: '780px', margin: '0 auto', alignItems: 'center' }}>
+          <div className="input-wrapper" style={{ position: 'relative', display: 'flex', gap: '0.25rem', maxWidth: '780px', margin: '0 auto', alignItems: 'center', padding: '0.2rem 0.3rem 0.2rem 0.35rem', borderRadius: '26px', border: `1px solid ${listening ? 'rgba(230,57,70,0.5)' : 'rgba(255,255,255,0.1)'}`, background: 'rgba(255,255,255,0.04)', transition: 'border-color 0.2s ease' }}>
             <input ref={fileInputRef} type="file" accept="image/*,video/*" onChange={handleFileSelect} style={{ display: 'none' }} />
-            <button onClick={() => fileInputRef.current?.click()} style={{ width: '38px', height: '38px', borderRadius: '50%', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, fontSize: '1.25rem', color: '#94a3b8' }}>+</button>
+            <button onClick={() => setPlusMenu(m => !m)} aria-label="More: attach a photo or file, or teach COR" aria-expanded={plusMenu} style={{ width: '36px', height: '36px', borderRadius: '50%', background: plusMenu ? 'rgba(94,234,255,0.1)' : 'transparent', border: plusMenu ? '1px solid rgba(94,234,255,0.5)' : '1px solid transparent', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, fontSize: '1.35rem', fontWeight: 300, color: '#94a3b8', transform: plusMenu ? 'rotate(45deg)' : 'none', transition: 'transform 0.15s ease' }}>+</button>
+            {plusMenu && (
+              <>
+                <div onClick={() => setPlusMenu(false)} style={{ position: 'fixed', inset: 0, zIndex: 60 }} />
+                <div role="menu" style={{ position: 'absolute', left: 0, bottom: 'calc(100% + 8px)', zIndex: 61, width: '250px', padding: '0.35rem', borderRadius: '14px', background: '#0d1117', border: '1px solid rgba(94,234,255,0.3)', boxShadow: '0 12px 40px rgba(0,0,0,0.6)' }}>
+                  <button role="menuitem" onClick={() => { setPlusMenu(false); fileInputRef.current?.click() }} className="plus-item" style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', width: '100%', padding: '0.5rem 0.6rem', borderRadius: '9px', background: 'transparent', border: 'none', cursor: 'pointer', textAlign: 'left', color: '#e2e8f0' }}>
+                    <span style={{ width: '32px', height: '32px', borderRadius: '9px', border: '1px solid rgba(255,255,255,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8', fontSize: '1.1rem', flexShrink: 0 }}>+</span>
+                    <span><span style={{ display: 'block', fontSize: '0.84rem' }}>Photo or file</span><span style={{ display: 'block', fontSize: '0.7rem', color: '#7b8798' }}>Images and videos</span></span>
+                  </button>
+                  <button role="menuitem" onClick={() => { setPlusMenu(false); openTeachModal() }} className="plus-item" style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', width: '100%', padding: '0.5rem 0.6rem', borderRadius: '9px', background: 'transparent', border: 'none', cursor: 'pointer', textAlign: 'left', color: '#e2e8f0' }}>
+                    <NeonIcon name="Teach" size={32} />
+                    <span><span style={{ display: 'block', fontSize: '0.84rem' }}>Teach COR</span><span style={{ display: 'block', fontSize: '0.7rem', color: '#7b8798' }}>Save a rule COR should follow</span></span>
+                  </button>
+                </div>
+              </>
+            )}
             <div style={{ flex: 1, position: 'relative' }}>
               <textarea
                 className="chat-input"
@@ -4267,18 +4362,18 @@ export default function Home() {
                 onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage() } }}
                 placeholder=""
                 rows={1}
-                style={{ width: '100%', padding: '0.75rem 3rem 0.75rem 1.1rem', borderRadius: '18px', border: `1px solid ${listening ? 'rgba(230,57,70,0.5)' : 'rgba(255,255,255,0.1)'}`, background: 'rgba(255,255,255,0.04)', color: '#e2e8f0', fontSize: '0.88rem', outline: 'none', boxSizing: 'border-box', transition: 'border-color 0.2s ease', resize: 'none', overflow: 'hidden', minHeight: '42px', maxHeight: '120px', fontFamily: 'inherit', lineHeight: '1.4' }}
+                style={{ width: '100%', padding: '0.75rem 2.6rem 0.75rem 0.35rem', borderRadius: '18px', border: 'none', background: 'transparent', color: '#e2e8f0', fontSize: '0.88rem', outline: 'none', boxSizing: 'border-box', transition: 'border-color 0.2s ease', resize: 'none', overflow: 'hidden', minHeight: '42px', maxHeight: '120px', fontFamily: 'inherit', lineHeight: '1.4' }}
                 ref={taRef}
               />
               {/* Custom placeholder: shows the FULL text (wraps to a 2nd line if needed) and stays
                   vertically centered because the box is sized to it (see the sizing effect above). */}
               {!input && !listening && (
-                <div ref={phRef} style={{ position: 'absolute', left: '1.1rem', right: '1.1rem', top: '0.75rem', color: '#4a5568', fontSize: '0.88rem', lineHeight: 1.4, whiteSpace: 'normal', overflowWrap: 'break-word', pointerEvents: 'none' }}>
+                <div ref={phRef} style={{ position: 'absolute', left: '0.35rem', right: '2.6rem', top: '0.75rem', color: '#4a5568', fontSize: '0.88rem', lineHeight: 1.4, whiteSpace: 'normal', overflowWrap: 'break-word', pointerEvents: 'none' }}>
                   {whatsappMode ? 'Ask about your WhatsApp group chat…' : caseLogExtraMode ? 'Item name + qty (e.g. "Cell Saver tubing 2") or "done"' : caseLogReview ? 'Add more details, or use the card above to save…' : caseLogging ? (caseLogMissing[0] ? `Tell me the ${caseLogMissing[0].toLowerCase()} (or several at once)…` : 'Tell COR about your case…') : COR_PLACEHOLDERS[placeholderIndex]}
                 </div>
               )}
               {listening && (
-                <div style={{ position: 'absolute', left: '1.1rem', top: '50%', transform: 'translateY(-50%)', display: 'flex', gap: '3px', alignItems: 'center', pointerEvents: 'none' }}>
+                <div style={{ position: 'absolute', left: '0.35rem', top: '50%', transform: 'translateY(-50%)', display: 'flex', gap: '3px', alignItems: 'center', pointerEvents: 'none' }}>
                   {[0, 1, 2, 3, 4].map(i => (
                     <div key={i} style={{ width: '3px', borderRadius: '2px', background: '#e63946', animation: `barPulse 0.8s ease-in-out ${i * 0.15}s infinite alternate` }} />
                   ))}
@@ -4286,16 +4381,84 @@ export default function Home() {
                 </div>
               )}
               <button className="desktop-only-mic" onClick={startListening} style={{ position: 'absolute', right: '0.5rem', top: '50%', transform: 'translateY(-50%)', width: '30px', height: '30px', borderRadius: '50%', background: listening ? '#e63946' : 'transparent', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'all 0.2s ease', animation: listening ? 'micGlow 1.5s ease-in-out infinite' : 'none' }}>
-                {listening ? <div style={{ width: '9px', height: '9px', borderRadius: '2px', background: 'white' }} /> : <img src="/Microphone.icon.png" alt="mic" style={{ width: '32px', height: '32px', objectFit: 'contain', opacity: 0.5 }} />}
+                {listening ? <div style={{ width: '9px', height: '9px', borderRadius: '2px', background: 'white' }} /> : <svg width="20" height="20" viewBox="0 0 24 24" aria-label="Voice"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="#94a3b8" strokeWidth="1.8" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" fill="none" stroke="#94a3b8" strokeWidth="1.8" strokeLinecap="round" /></svg>}
               </button>
             </div>
-            <button onClick={sendMessage} disabled={loading} style={{ width: '38px', height: '38px', borderRadius: '50%', background: loading ? 'rgba(255,255,255,0.06)' : '#e63946', color: 'white', border: 'none', cursor: loading ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, fontSize: '0.9rem' }}>➤</button>
-            <button onClick={openTeachModal} title="Teach COR (save this as a rule)" style={{ width: '38px', height: '38px', borderRadius: '50%', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, padding: 0 }}>
-              <img src="/grad-hat.png" alt="Teach COR" style={{ width: '30px', height: '30px', objectFit: 'contain', display: 'block' }} />
-            </button>
+            {(input.trim() || attachedImage) ? (
+              <button onClick={sendMessage} disabled={loading} aria-label="Send" style={{ width: '36px', height: '36px', borderRadius: '50%', background: loading ? 'rgba(255,255,255,0.06)' : '#e63946', color: 'white', border: 'none', cursor: loading ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+              </button>
+            ) : (
+              <span className="send-touch-only" aria-hidden="true" style={{ width: '36px', height: '36px', borderRadius: '50%', background: 'rgba(230,57,70,0.3)', display: 'none', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <svg width="16" height="16" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="rgba(255,255,255,0.6)" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+              </span>
+            )}
           </div>
         </div>
+
+        {/* PHONE TAB BAR (replaces the ☰ menu on phones) */}
+        <nav className="mobile-tabbar" aria-label="Main" style={{ display: 'none', flexShrink: 0, borderTop: '1px solid rgba(255,255,255,0.08)', background: '#0d1117', padding: '0.4rem 0.25rem calc(0.4rem + env(safe-area-inset-bottom))' }}>
+          {NAV_GROUPS.map(g => {
+            const active = activeGroup === g.key
+            const locked = groupLocked(g)
+            return (
+              <button key={g.key} onClick={() => { if (locked) { setUpsell(true); return } if (g.subs.length > 1 && g.key !== 'Ask') { setTabSheet(t => t === g.key ? null : g.key); return } goTo(g.target) }}
+                aria-current={active ? 'page' : undefined}
+                style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '3px', background: 'transparent', border: 'none', cursor: 'pointer', padding: '0.1rem 0', minHeight: '48px' }}>
+                {active ? <NeonIcon name={g.key} size={36} active /> : (
+                  <span style={{ position: 'relative', width: '36px', height: '36px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <NeonGlyph name={g.key} size={21} dim={locked} />
+                    {locked && <span style={{ position: 'absolute', right: '3px', bottom: '3px' }}><LockBadge size={11} /></span>}
+                  </span>
+                )}
+                <span style={{ fontSize: '0.62rem', fontWeight: active ? 700 : 400, color: active ? '#ff6b76' : locked ? '#4a5260' : '#94a3b8' }}>{g.key}</span>
+              </button>
+            )
+          })}
+        </nav>
       </div>
+
+      {/* PHONE: sub-items of a tab (Log, Team, Library) */}
+      {tabSheet && (
+        <div onClick={() => setTabSheet(null)} style={{ position: 'fixed', inset: 0, zIndex: 85, background: 'rgba(0,0,0,0.5)' }}>
+          <div onClick={e => e.stopPropagation()} style={{ position: 'absolute', left: '0.75rem', right: '0.75rem', bottom: 'calc(4.6rem + env(safe-area-inset-bottom))', background: '#0d1117', border: '1px solid rgba(94,234,255,0.3)', borderRadius: '16px', padding: '0.4rem', boxShadow: '0 12px 40px rgba(0,0,0,0.6)', animation: 'fadeUp 0.15s ease' }}>
+            {(NAV_GROUPS.find(g => g.key === tabSheet)?.subs || []).map(sub => {
+              const locked = isLocked(sub.key)
+              const badge = locked ? 0 : subBadge(sub.key)
+              return (
+                <button key={sub.key} onClick={() => goTo(sub.key)} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', width: '100%', padding: '0.85rem 0.9rem', background: activePanel === sub.key ? 'rgba(255,77,90,0.08)' : 'transparent', border: 'none', borderRadius: '10px', cursor: 'pointer', fontSize: '0.95rem', color: locked ? '#4a5260' : activePanel === sub.key ? '#ff6b76' : '#e2e8f0', textAlign: 'left' }}>
+                  {sub.label}
+                  {locked && <LockBadge size={12} />}
+                  {badge > 0 && <span style={{ minWidth: '18px', height: '18px', borderRadius: '9px', background: sub.key === 'Equipment' ? '#f59e0b' : '#e63946', color: 'white', fontSize: '0.65rem', fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '0 5px' }}>{badge}</span>}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* FREE TIER: "Bring COR to your hospital" */}
+      {upsell && (
+        <div onClick={() => setUpsell(false)} style={{ position: 'fixed', inset: 0, zIndex: 210, background: 'rgba(3,6,10,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
+          <div onClick={e => e.stopPropagation()} role="dialog" aria-label="Bring COR to your hospital" style={{ width: '100%', maxWidth: '420px', boxSizing: 'border-box', padding: '1.35rem', borderRadius: '18px', background: 'linear-gradient(160deg, rgba(94,234,255,0.08), #0d1117 45%)', border: '1px solid rgba(94,234,255,0.35)', boxShadow: '0 0 40px rgba(94,234,255,0.15), 0 20px 60px rgba(0,0,0,0.7)', color: '#e9eef6', animation: 'fadeUp 0.18s ease' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.68rem', letterSpacing: '0.14em', fontWeight: 700, color: '#5eeaff' }}><LockBadge size={13} />FOR HOSPITAL TEAMS</div>
+            <div style={{ fontSize: '1.3rem', fontWeight: 800, margin: '0.5rem 0 0.25rem' }}>Bring COR to your hospital</div>
+            <div style={{ fontSize: '0.8rem', color: '#94a3b8', lineHeight: 1.45, marginBottom: '0.5rem' }}>Team and Library run on your department&rsquo;s own checklists, equipment and protocols. When your hospital joins, you get:</div>
+            {([['Team', 'Checklists', 'Today’s tasks, tap to check off, who did what'], ['Equipment', 'Equipment', 'ECMOs, carts and inventory with expiration alerts'], ['Schedule', 'Schedule', 'Who’s on call and staffing requests'], ['Library', 'Protocols & Policy', 'COR answers from your hospital’s own documents'], ['Log', 'Charting', 'Chart cases straight from COR']] as [NeonName, string, string][]).map(([icon, t, d]) => (
+              <div key={t} style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', padding: '0.4rem 0' }}>
+                <NeonIcon name={icon} size={34} />
+                <div><div style={{ fontSize: '0.86rem', fontWeight: 700 }}>{t}</div><div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>{d}</div></div>
+              </div>
+            ))}
+            <div style={{ display: 'flex', gap: '0.6rem', marginTop: '0.9rem' }}>
+              <a href={`mailto:?subject=${encodeURIComponent('COR for our perfusion department')}&body=${encodeURIComponent('I’ve been using COR, an AI assistant built for perfusionists. With our hospital on it, we’d get shared checklists, equipment tracking with expiration alerts, scheduling, and answers from our own protocols.\n\nTake a look: https://perfusion-bot.vercel.app/welcome')}`}
+                style={{ flex: 1, textAlign: 'center', padding: '0.7rem', borderRadius: '12px', background: '#e63946', color: '#fff', fontWeight: 700, fontSize: '0.86rem', textDecoration: 'none', boxShadow: '0 0 16px rgba(230,57,70,0.45)' }}>Send to my chief</a>
+              <a href="/welcome#contact" style={{ flex: 1, textAlign: 'center', padding: '0.7rem', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.18)', color: '#cbd5e1', fontSize: '0.86rem', textDecoration: 'none' }}>Request a demo</a>
+            </div>
+            <button onClick={() => setUpsell(false)} style={{ display: 'block', margin: '0.7rem auto 0', background: 'transparent', border: 'none', color: '#64748b', fontSize: '0.76rem', cursor: 'pointer' }}>Not now</button>
+          </div>
+        </div>
+      )}
 
       {teachModal && (
         <div onClick={() => setTeachModal(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
