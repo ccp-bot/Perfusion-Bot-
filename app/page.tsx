@@ -2431,6 +2431,7 @@ export default function Home() {
           .desktop-sidebar.mobile-open { display: flex !important; position: fixed !important; top: 0 !important; left: 0 !important; bottom: 0 !important; width: 220px !important; z-index: 100 !important; }
           .sidebar-overlay { display: block !important; }
           .mobile-hamburger { display: flex !important; }
+          .mobile-org { display: block !important; }
           .mobile-tabbar { display: flex !important; }
           .home-grid { grid-template-columns: minmax(0, 1fr) !important; }
           .home-secondary { display: none !important; }
@@ -4102,6 +4103,9 @@ export default function Home() {
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', position: 'relative' }}>
         {/* PHONE: account / settings (the full sidebar drawer: hospital switcher, management, log out) */}
         <button className="mobile-hamburger" onClick={() => setSidebarOpen(!sidebarOpen)} style={{ display: 'none', position: 'absolute', top: 'calc(0.6rem + env(safe-area-inset-top))', left: '0.9rem', zIndex: 50, width: '42px', height: '42px', borderRadius: '50%', background: '#0a121d', border: '1px solid rgba(94,234,255,0.4)', boxShadow: '0 2px 10px rgba(0,0,0,0.4)', cursor: 'pointer', alignItems: 'center', justifyContent: 'center', color: '#5eeaff', fontSize: '0.95rem', fontWeight: 700 }} aria-label="Account and settings">{((displayName || user?.email || '?').trim()[0] || '?').toUpperCase()}</button>
+        {userGroupName && (
+          <button className="mobile-org" onClick={() => setSidebarOpen(true)} aria-label="Your hospital" style={{ display: 'none', position: 'absolute', top: 'calc(0.6rem + 21px + env(safe-area-inset-top))', transform: 'translateY(-50%)', left: 'calc(0.9rem + 52px)', zIndex: 50, maxWidth: '42vw', background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', textAlign: 'left', fontSize: '0.72rem', fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', color: '#e63946', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{userGroupName}</button>
+        )}
 
         {/* NEW CHAT — start a fresh conversation (only when a chat is in progress) */}
         {messages.length > 0 && (
