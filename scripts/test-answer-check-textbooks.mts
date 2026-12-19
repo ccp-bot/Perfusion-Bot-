@@ -32,6 +32,9 @@ console.log('Citation numbers')
 ok('"6th ed." and "(2018)" are not clinical numbers', numberTokens(withoutCitationNumbers("Hensley's (6th ed.) and the ELSO Red Book (2022) say 480 s")).join(',') === '480')
 ok('"chapter 12" is not a clinical number', numberTokens(withoutCitationNumbers('chapter 12 of the book gives 3.2 L/min')).join(',') === '3.2')
 
+ok('chemical formulas are not values (MgSO4, NaHCO3, PaCO2, SvO2, O2)', numberTokens(withoutCitationNumbers('2 g MgSO4, 13 mEq NaHCO3, PaCO2 40, SvO2 above 65, O2 sat')).join(',') === '2,13,40,65')
+ok('"q4h" and "x2" keep their numbers', numberTokens(withoutCitationNumbers('give q4h x2')).join(',') === '4,2')
+ok('step labels are not values', numberTokens(withoutCitationNumbers('Step 1 give 600 IU/kg. Step 2 FFP')).join(',') === '600')
 console.log('Precheck on paraphrased textbook answers')
 const docNames = [HENSLEY, ELSO, AMSECT]
 const sources = [hensley, elso, amsect]
@@ -108,6 +111,15 @@ const guide: CheckSource = { name: GUIDE, kind: 'document', content: 'Weight 9-1
   const body = 'Per the Cannulation Guide, a 1.62 BSA patient needs a 20 Fr femoral arterial cannula.\n\nSOURCES: Cannulation Guide'
   const r = precheck({ body, quotes: [], question: '1.62 bsa what fem cannulas do i need', sources: [guide], docNames: [GUIDE] })
   ok('hospital-only answer without quotes still blocked (not repairable)', r.needed && r.problems.length > 0 && !r.referenceOnly, r)
+}
+
+{
+  // #13: a formula credited to a book needs that book's formula quoted, even with no digits.
+  const ONB = 'On Bypass: Advanced Perfusion Techniques'
+  const onb: CheckSource = { name: ONB, kind: 'textbook', content: 'V b1 00d = [ Hct d x (V p + V c) ] hernatrocit on CPR' }
+  const body = `From On Bypass (Mongero & Beck), the prime blood calculation is: V_blood = [Hct_desired x (V_prime + V_circuit)] / Hct_blood\n\nSOURCES: ${ONB}`
+  const r = precheck({ body, quotes: [], question: 'neonatal prime', sources: [onb], docNames: [ONB] })
+  ok('#13: formula credited to a book without a quote is caught', r.needed && r.problems.some(p => p.includes('formula')) && r.referenceOnly, r)
 }
 
 console.log('Showing textbook quotes')

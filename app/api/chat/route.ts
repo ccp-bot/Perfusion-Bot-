@@ -532,17 +532,19 @@ Apply these SILENTLY and naturally — just give the corrected answer as if it w
 ${userNotesContext}`
     : ''
 
-  let response: Anthropic.Messages.Message
-  try { response = await anthropic.messages.create({
+  // One answer from COR. Called once normally; called again WITHOUT the reference library only if the answer that
+  // used it gets withheld by the answer check (see ANSWER CHECK below).
+  const generate = (refSection: string) => anthropic.messages.create({
     model: 'claude-sonnet-4-6',
     max_tokens: 2048,
-    system: buildChatSystemPrompt({ templatesSection, overrideSection, institutionalSection, referenceSection, notesSection }),
+    system: buildChatSystemPrompt({ templatesSection, overrideSection, institutionalSection, referenceSection: refSection, notesSection }),
     messages: [
       ...conversationHistory,
       { role: 'user', content: message }
     ]
   })
-
+  let response: Anthropic.Messages.Message
+  try { response = await generate(referenceSection)
   } catch (e) {
     console.error('[chat] answer failed', e)
     return NextResponse.json({ answer: TRY_AGAIN, usedDocs })
@@ -600,7 +602,22 @@ ${userNotesContext}`
     ...overrideRules.map(r => ({ name: 'Taught rule', content: r })),
     ...(userNotesContext ? [{ name: 'Your notes', content: userNotesContext }] : []),
   ]
-  const { body, check } = await checkAnswer({ anthropic, answerWithQuotes: answer, question: message, sources: checkSources, docNames: usedDocs })
+  let { body, check } = await checkAnswer({ anthropic, answerWithQuotes: answer, question: message, sources: checkSources, docNames: usedDocs })
+  // Textbooks must never make COR worse (audit F6): if the answer that used the reference library is withheld,
+  // ask again WITHOUT it — exactly today's answer — and check that one instead. Costs a second call only then.
+  if (check.status === 'blocked' && referenceContext.length > 0) {
+    try {
+      const again = await generate('')
+      const raw = again.content.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('\n').replace(/\[(?:PROTOCOL|POLICY)_UPDATE:\s*.+?\]/g, '').trim()
+      if (raw) {
+        const refNames = new Set(referenceContext.map(d => d.source_file))
+        const docsOnly = usedDocs.filter(n => !refNames.has(n))
+        const second = await checkAnswer({ anthropic, answerWithQuotes: raw, question: message, sources: checkSources.filter(s => !refNames.has(s.name)), docNames: docsOnly })
+        console.warn('[reference] answer with textbooks withheld; answered without them', { groupId, first: check.problems, second: second.check.status })
+        body = second.body; check = second.check; usedDocs = docsOnly
+      }
+    } catch (e) { console.error('[reference] fallback answer failed', e) }
+  }
   answer = body || TRY_AGAIN
   // Textbooks must be put in COR's own words (audit F6). A long copied run is logged for review, never withheld.
   if (check.textbookCopy) console.warn('[textbook copy]', { groupId, words: check.textbookCopy.words, doc: check.textbookCopy.doc, sample: check.textbookCopy.sample.slice(0, 200) })

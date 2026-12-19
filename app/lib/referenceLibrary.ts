@@ -109,6 +109,7 @@ TEXTBOOKS are copyrighted books. Use them the way a research paper does:
 NUMBERS AND BOOKS — COR checks every sentence or bullet that names a book or standard: each number in it must appear in one of your QUOTE lines copied from THAT book's passage above.
 - Only put a number in a sentence that names a book if the passage above states that number. Quote it.
 - A number from your general knowledge goes in its own bullet that does NOT name a book, under "To supplement (general practice):". Never credit a book with a number its passage doesn't show.
+- Never credit a book with a formula unless the formula is clearly legible in its passage; quote it. Some passages were scanned from print and contain garbled text or symbols: never repair, guess at or rebuild garbled text, and never give a value or formula from it.
 STANDARDS (AmSECT Standards and Guidelines and similar published standards) are public documents: you may quote them word for word like any document above. Name them in the answer and on the SOURCES line by their exact NAME.
 ${passages}`
 }

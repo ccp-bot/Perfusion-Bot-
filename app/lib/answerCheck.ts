@@ -71,6 +71,8 @@ export function withoutCitationNumbers(s: string): string {
     .replace(/\b\d{1,2}(?:st|nd|rd|th)\s*(?:ed\b\.?|edition\b)/gi, ' ')
     .replace(/\(\s*(?:19|20)\d{2}\s*\)/g, ' ')
     .replace(/\b(?:chapter|ch\.|section)\s+\d+(?:\.\d+)*/gi, ' ')
+    // Chemical formulas, not values: MgSO4, NaHCO3, CO2, SvO2, PaCO2, H2O (a digit right after a letter).
+    .replace(/\b(?=[A-Za-z]*[\d\u2080-\u2089])(?:[A-Z][a-z]?[\d\u2080-\u2089]*){2,}\b|\bO[2\u2082]\b/g, ' ')
     // Labels, not values: "Step 1", "Class 2a", "Phase 3", "Tier 1", "Option 2".
     .replace(/\b(?:step|class|phase|tier|option|stage|level of evidence)\s+\d+[a-c]?\b/gi, ' ')
 }
@@ -274,7 +276,10 @@ export function precheck(args: { body: string; quotes: string[]; question: strin
   const claims = referenceClaims(body, refNames)
   const refText = claims.map(c => c.text).join('\n')
   const refNums = numsOf(refText)
-  const referenceNeeded = refNums.length > 0
+  // A formula credited to a book needs a quote from that book too, even with no digits in it (Dec 19 run: COR
+  // credited a garbled, wrong prime-blood formula to On Bypass and nothing checked it).
+  const formulaClaims = claims.filter(c => /[A-Za-z\u0394)\]]\s*=\s*\S/.test(c.text))
+  const referenceNeeded = refNums.length > 0 || formulaClaims.length > 0
 
   const needed = hospitalNeeded || referenceNeeded
   const kbPart = [hospitalNeeded ? hospitalPart : '', referenceNeeded ? refText : ''].filter(Boolean).join('\n')
@@ -291,11 +296,14 @@ export function precheck(args: { body: string; quotes: string[]; question: strin
     if (missing.length > 0) problems.push(`These numbers are not in the quoted document text: ${missing.join(', ')}.`)
     hospitalProblems = problems.length
   }
-  if (referenceNeeded) {
+  if (refNums.length > 0) {
     const books = Array.from(new Set(claims.filter(c => numsOf(c.text).length > 0).map(c => c.book)))
     if (good.length === 0) problems.push(`COR gave numbers from ${books.join(', ')} without showing the line they came from.`)
     const missing = refNums.filter(t => !quoteNums.has(t))
     if (missing.length > 0 && good.length > 0) problems.push(`These numbers credited to ${books.join(', ')} are not in the quoted text: ${missing.join(', ')}.`)
+  }
+  for (const c of formulaClaims) {
+    if (!good.some(q => q.doc === c.book && /=/.test(q.text))) problems.push(`COR credited a formula to ${c.book} without quoting it from the book.`)
   }
   return { needed, located, problems, kbPart, referenceOnly: hospitalProblems === 0 && problems.length > 0 }
 }

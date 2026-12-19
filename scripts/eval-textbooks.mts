@@ -132,7 +132,15 @@ Apply these SILENTLY and naturally — just give the corrected answer as if it w
   const textbooks = sources.filter(s => s.kind === 'textbook')
   const copy = textbooks.length ? longestCopiedRun(body, textbooks) : { words: 0, doc: null, sample: '' }
   const tbQuotes = check.quotes.filter(q => textbooks.some(t => t.name === q.doc))
-  return { body, check, copy, tbQuoteWords: tbQuotes.map(q => q.text.split(/\s+/).length) }
+  return { body, check, copy, tbQuoteWords: tbQuotes.map(q => q.text.split(/\s+/).length), fellBack: false, firstProblems: [] as string[] }
+}
+
+// AFTER exactly as the chat runs it: with the reference library; if that answer is withheld, ask again without it.
+async function answerAfter(question: string, docs: any[], refs: ReferenceDoc[], rules: string[]) {
+  const first = await answer(question, docs, refs, rules, checkAnswer)
+  if (first.check.status !== 'blocked' || refs.length === 0) return first
+  const second = await answer(question, docs, [], rules, checkAnswer)
+  return { ...second, fellBack: true, firstProblems: first.check.problems, firstBody: first.body }
 }
 
 const rules = await taughtRules()
@@ -140,7 +148,7 @@ const rows: any[] = []
 for (const q of QUESTIONS) {
   process.stdout.write(`${q} ... `)
   const { docs, refs } = await retrieve(q)
-  const [before, after] = await Promise.all([answer(q, docs, [], rules, liveCheck), answer(q, docs, refs, rules, checkAnswer)])
+  const [before, after] = await Promise.all([answer(q, docs, [], rules, liveCheck), answerAfter(q, docs, refs, rules)])
   rows.push({ q, docs: docs.map(docName), refs: refs.map(r => r.source_file), before, after })
   console.log(`${before.check.status} -> ${after.check.status}, refs ${refs.length}, copied run ${after.copy.words}`)
 }
@@ -149,12 +157,13 @@ const esc = (s: string) => s.replace(/\r/g, '')
 const lines: string[] = []
 lines.push(`# Textbook answers: before vs after (audit F6)`, '', `Run ${new Date().toISOString()} · hospital group ${groupId} · model claude-sonnet-4-6 · ${QUESTIONS.length} questions`, '')
 lines.push('| # | Question | Reference passages added | Check before (live) | Check after (this branch) | Longest copied run (words) | Textbook quote lengths (words) |', '|---|---|---|---|---|---|---|')
-rows.forEach((r, i) => lines.push(`| ${i + 1} | ${r.q} | ${r.refs.length ? r.refs.join('; ') : '(none)'} | ${r.before.check.status} | ${r.after.check.status}${r.after.check.repaired ? ' (after one repair)' : ''} | ${r.after.copy.words} | ${r.after.tbQuoteWords.join(', ') || '-'} |`))
+rows.forEach((r, i) => lines.push(`| ${i + 1} | ${r.q} | ${r.refs.length ? r.refs.join('; ') : '(none)'} | ${r.before.check.status} | ${r.after.check.status}${r.after.check.repaired ? ' (after one repair)' : ''}${r.after.fellBack ? ' (textbook answer withheld, answered without textbooks)' : ''} | ${r.after.copy.words} | ${r.after.tbQuoteWords.join(', ') || '-'} |`))
 rows.forEach((r, i) => {
   lines.push('', `## ${i + 1}. ${r.q}`, '', `Documents (same in both): ${r.docs.join('; ') || '(none)'}`, `Reference passages (after only): ${r.refs.join('; ') || '(none)'}`, '')
   for (const [label, a] of [['BEFORE', r.before], ['AFTER', r.after]] as const) {
     lines.push(`### ${label} — answer check: ${a.check.status}${a.check.problems.length ? ` (${a.check.problems.join(' ')})` : ''}`, '', esc(a.body), '')
     if (a.check.quotes.length) lines.push('Quotes shown:', ...a.check.quotes.map((q: any) => `> "${q.text}" — ${q.doc}`), '')
+    if ((a as any).fellBack) lines.push(`(The answer WITH textbooks was withheld — ${(a as any).firstProblems.join(' ')} — so COR answered again without them; that answer is shown above.)`, '', 'Withheld textbook answer:', '', esc((a as any).firstBody || ''), '')
   }
   if (r.after.copy.words) lines.push(`Longest run copied from a textbook in AFTER: ${r.after.copy.words} words (${r.after.copy.doc}): "${r.after.copy.sample}"`)
 })
