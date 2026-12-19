@@ -96,7 +96,13 @@ const guide: CheckSource = { name: GUIDE, kind: 'document', content: 'Weight 9-1
   // #14: "Step 1/2/3" are labels; general bullets that name no book are general practice; Falter's 600 IU/kg is quoted.
   const body = `Confirm the problem first\n- Target for initiating CPB is typically ACT >= 480 s (some centers use 400 s)\nStep 1 — Give more heparin\n- As Falter, Perrino & Baker (2nd ed.) note, failure to reach target ACT with doses up to 600 IU/kg defines true resistance.\nStep 2 — FFP (2-4 units) if AT III is low\n\nSOURCES: ${FALTER}`
   const r = precheck({ body, quotes: ['True heparin resistance is failure to reach the target ACT despite heparin doses up to 600 IU/kg.'], question: 'heparin resistance?', sources: [falter], docNames: [FALTER] })
-  ok('#14: book sentence quoted, general bullets and step labels not counted', r.needed && r.problems.length === 0, r.problems)
+  ok('#14: once a book is cited, unquoted numbers before "To supplement" are caught (repairable; step labels not counted)', r.referenceOnly && r.problems.join(' ').includes('480') && !/: .*\b1\b/.test(r.problems.join(' ')), r.problems)
+  const moved = `Step 1 — Give more heparin\n- As Falter, Perrino & Baker (2nd ed.) note, failure to reach target ACT with doses up to 600 IU/kg defines true resistance.\n\nTo supplement (general practice):\n- Target ACT >= 480 s (some centers use 400 s); FFP 2-4 units if AT III is low\n\nSOURCES: ${FALTER}`
+  const r3 = precheck({ body: moved, quotes: ['True heparin resistance is failure to reach the target ACT despite heparin doses up to 600 IU/kg.'], question: 'heparin resistance?', sources: [falter], docNames: [FALTER] })
+  ok('#14: ...and pass once general numbers sit under "To supplement"', r3.needed && r3.problems.length === 0, r3.problems)
+  const sourcesOnly = 'DO2i should stay above 270 mL/min/m2 on bypass.\n\nSOURCES: ' + FALTER
+  const r4 = precheck({ body: sourcesOnly, quotes: [], question: 'DO2 target', sources: [falter], docNames: [FALTER] })
+  ok('#8: a book only on the SOURCES line still makes its numbers checked', r4.needed && r4.problems.length > 0 && r4.referenceOnly, r4)
   const r2 = precheck({ body, quotes: [], question: 'heparin resistance?', sources: [falter], docNames: [FALTER] })
   ok('#14: ...but the book sentence without a quote is caught (reference-only, repairable)', r2.problems.length > 0 && r2.referenceOnly, r2)
 }

@@ -274,11 +274,18 @@ export function precheck(args: { body: string; quotes: string[]; question: strin
 
   // ── REFERENCE part ──
   const claims = referenceClaims(body, refNames)
-  const refText = claims.map(c => c.text).join('\n')
-  const refNums = numsOf(refText)
-  // A formula credited to a book needs a quote from that book too, even with no digits in it (Dec 19 run: COR
-  // credited a garbled, wrong prime-blood formula to On Bypass and nothing checked it).
-  const formulaClaims = claims.filter(c => /[A-Za-z\u0394)\]]\s*=\s*\S/.test(c.text))
+  // Strict once the answer leans on a book at all (Dec 19 run 3): if it names a book anywhere — in a sentence or on
+  // the SOURCES line — every number before "To supplement (general practice):" counts as credited to the books, not
+  // only the sentences that name one. A miss here costs nothing: the chat then answers WITHOUT the books (today's
+  // answer), so being strict only decides when a textbook answer is good enough to show.
+  const citedBooks = Array.from(new Set([...claims.map(c => c.book), ...refNames.filter(n => namesReference(sourcesLines(body), [n]))]))
+  const strictText = citedBooks.length > 0 ? answerUnits(cutPart).filter(u => u && !unitNamesDoc(u, hospitalDocNames)).join('\n') : ''
+  const refText = [...claims.map(c => c.text), strictText].filter(Boolean).join('\n')
+  const refNums = numsOf(refText).filter(t => !hospitalNeeded || !hospitalNums.includes(t))
+  // A formula in an answer that leans on a book needs a quoted formula from that book, even with no digits in it
+  // (Dec 19 runs: COR credited a garbled, wrong prime-blood formula to On Bypass and nothing checked it).
+  const hasFormula = (t: string) => /[A-Za-z\u0394)\]_]\s*=\s*[\[(A-Za-z0-9]/.test(t)
+  const formulaClaims = citedBooks.length > 0 && hasFormula(refText) ? citedBooks.map(book => ({ book, text: refText })) : []
   const referenceNeeded = refNums.length > 0 || formulaClaims.length > 0
 
   const needed = hospitalNeeded || referenceNeeded
@@ -297,13 +304,13 @@ export function precheck(args: { body: string; quotes: string[]; question: strin
     hospitalProblems = problems.length
   }
   if (refNums.length > 0) {
-    const books = Array.from(new Set(claims.filter(c => numsOf(c.text).length > 0).map(c => c.book)))
+    const books = citedBooks
     if (good.length === 0) problems.push(`COR gave numbers from ${books.join(', ')} without showing the line they came from.`)
     const missing = refNums.filter(t => !quoteNums.has(t))
     if (missing.length > 0 && good.length > 0) problems.push(`These numbers credited to ${books.join(', ')} are not in the quoted text: ${missing.join(', ')}.`)
   }
-  for (const c of formulaClaims) {
-    if (!good.some(q => q.doc === c.book && /=/.test(q.text))) problems.push(`COR credited a formula to ${c.book} without quoting it from the book.`)
+  if (formulaClaims.length > 0 && !good.some(q => q.doc && refSet.has(q.doc) && /=/.test(q.text)) && !good.some(q => q.doc && !refSet.has(q.doc) && /=/.test(q.text))) {
+    problems.push(`COR gave a formula while citing ${citedBooks.join(', ')} without quoting the formula from the book.`)
   }
   return { needed, located, problems, kbPart, referenceOnly: hospitalProblems === 0 && problems.length > 0 }
 }
@@ -360,7 +367,8 @@ ${problems.map(p => `- ${p}`).join('\n')}
 
 Fix ONLY that. Rules:
 - A sentence or bullet that names a book or standard may only give numbers that the book's passage below states. For each such number add a line "QUOTE: <text copied exactly, character for character, from that passage>" just before the SOURCES line. For a textbook, each QUOTE is one sentence or the shortest part of one.
-- If the passage does NOT state a number, take the book's name out of that sentence (or drop the number), and put it under "To supplement (general practice):" without crediting the book.
+- Every number BEFORE "To supplement (general practice):" must be in a QUOTE line copied from a passage (or already quoted from a hospital document). A number the passages don't state is general knowledge: move it under "To supplement (general practice):" and don't credit a book with it.
+- A formula you credit to a book must be quoted from the book's passage. If the passage's formula is garbled or not legible, remove the formula.
 - Remove any QUOTE line that is not copied exactly from a passage.
 - Change nothing else: same wording, same order, same hospital-document content, same QUOTE lines that are already right, same SOURCES line (drop a book from SOURCES only if nothing is credited to it any more).
 - Output the full corrected answer and nothing else.
