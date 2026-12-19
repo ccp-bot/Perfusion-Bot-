@@ -13,7 +13,7 @@
 // The verified quotes are shown under every answer so a perfusionist can see where each number came from.
 
 import Anthropic from '@anthropic-ai/sdk'
-import { COPY_RUN_LIMIT, TEXTBOOK_QUOTE_MAX_SENTENCES, TEXTBOOK_QUOTE_MAX_WORDS, longestCopiedRun } from './referenceLibrary'
+import { COPY_RUN_LIMIT, TEXTBOOK_QUOTE_MAX_SENTENCES, TEXTBOOK_QUOTE_MAX_WORDS, longestCopiedRun, namesReference } from './referenceLibrary'
 
 // kind: 'textbook' and 'standard' come from the reference library (app/lib/referenceLibrary.ts); anything else is a
 // hospital document, IFU, taught rule or note.
@@ -22,7 +22,7 @@ export type SourceQuote = { text: string; doc: string | null }
 export type AnswerCheckStatus = 'not_needed' | 'verified' | 'blocked' | 'unchecked'
 // textbookCopy: the longest run of words the answer copied from a textbook, when it is over COPY_RUN_LIMIT
 // (logged for review; it never withholds an answer).
-export type AnswerCheck = { status: AnswerCheckStatus; quotes: SourceQuote[]; problems: string[]; textbookCopy?: { words: number; doc: string | null; sample: string } }
+export type AnswerCheck = { status: AnswerCheckStatus; quotes: SourceQuote[]; problems: string[]; textbookCopy?: { words: number; doc: string | null; sample: string }; repaired?: boolean }
 
 // Normalize text so a faithful quote matches the document despite curly quotes, dashes, spacing or bold marks.
 export function norm(s: string): string {
@@ -71,6 +71,8 @@ export function withoutCitationNumbers(s: string): string {
     .replace(/\b\d{1,2}(?:st|nd|rd|th)\s*(?:ed\b\.?|edition\b)/gi, ' ')
     .replace(/\(\s*(?:19|20)\d{2}\s*\)/g, ' ')
     .replace(/\b(?:chapter|ch\.|section)\s+\d+(?:\.\d+)*/gi, ' ')
+    // Labels, not values: "Step 1", "Class 2a", "Phase 3", "Tier 1", "Option 2".
+    .replace(/\b(?:step|class|phase|tier|option|stage|level of evidence)\s+\d+[a-c]?\b/gi, ' ')
 }
 
 // The most text a quote may silently skip between two of its pieces. Enough to drop a sentence or two inside one
@@ -140,10 +142,10 @@ export function trimTextbookQuote(text: string, answerNumbers: string[]): string
 }
 
 // The part of the answer that claims to come from the knowledge base (before any general-practice supplement).
-function knowledgeBasePart(body: string): string {
+function splitAtSupplement(body: string): { kb: string; rest: string } {
   const noSources = body.replace(/^\s*SOURCES?\s*:.*$/gim, '')
   const cut = noSources.search(/to supplement|\(general practice\)|general practice\s*\)?\s*:|general guidance\s*:/i)
-  return cut > 0 ? noSources.slice(0, cut) : noSources
+  return cut > 0 ? { kb: noSources.slice(0, cut), rest: noSources.slice(cut) } : { kb: noSources, rest: '' }
 }
 
 function baseName(n: string) { return n.toLowerCase().replace(/\.[a-z0-9]+$/i, '').trim() }
@@ -178,40 +180,124 @@ export function sourcesCiteKnowledgeBase(body: string, docNames: string[]): bool
   })
 }
 
+// Split the answer into the units the check reasons about: sentences, one bullet per line. A sentence that names a
+// book and ends with ":" (it introduces a formula or list) carries on to the following lines up to the next blank line.
+// Abbreviations such as "ed.", "et al.", "e.g." and decimals never end a sentence.
+export function answerUnits(text: string): string[] {
+  const units: string[] = []
+  for (const para of text.replace(/^\s*SOURCES?\s*:.*$/gim, '').split(/\n\s*\n/)) {
+    for (const line of para.split('\n')) {
+      if (!line.trim()) continue
+      const parts = line.split(/(?<!\b(?:ed|al|e\.g|i\.e|vs|approx|Dr|Fig|No|ca)\.)(?<=[.!?])\s+(?=[A-Z(*"\u201C])/)
+      for (const u of parts) if (u.trim()) units.push(u.trim())
+    }
+    units.push('') // paragraph break
+  }
+  return units
+}
+
+// The sentences of the answer that name a reference book or standard, each with the book it names.
+export function referenceClaims(body: string, refNames: string[]): { text: string; book: string }[] {
+  if (refNames.length === 0) return []
+  const units = answerUnits(body)
+  const out: { text: string; book: string }[] = []
+  for (let i = 0; i < units.length; i++) {
+    const book = units[i] ? namesReference(units[i], refNames) : null
+    if (!book) continue
+    let text = units[i]
+    if (/:\s*$/.test(units[i])) { // "Falter gives this formula:" covers the lines that follow it
+      for (let j = i + 1; j < units.length && units[j]; j++) text += '\n' + units[j]
+    }
+    out.push({ text, book })
+  }
+  return out
+}
+
+// Does one sentence name a hospital document (or IFU)? Its full name, or a distinctive word of 6+ letters from it
+// next to a word that points at a document ("per", "according to", "guide", "protocol", ...).
+function unitNamesDoc(unit: string, docNames: string[]): boolean {
+  const t = unit.toLowerCase()
+  const cue = /\b(per|according|from|in your|saved|guide|protocol|chart|document|manual|ifu|checklist|policy)\b/.test(t)
+  return docNames.some(n => {
+    const b = baseName(n)
+    if (b.length > 2 && t.includes(b)) return true
+    if (!cue) return false
+    const words = b.split(/[^a-z0-9]+/).filter(w => w.length >= 6 && !/\d/.test(w) && !GENERIC_NAME_WORDS.has(w))
+    return words.some(w => new RegExp(`\\b${w}\\b`).test(t))
+  })
+}
+
 // Deterministic part of the check (no AI call). Exported so it can be tested on its own.
+//
+// Two parts since Dec 19 2026 (audit F6):
+//   HOSPITAL part — the original check, for hospital documents, IFUs, taught rules and notes. It reads the answer up to
+//     any "To supplement (general practice)" part, minus the sentences that name a reference book, PLUS any later
+//     sentence that names a hospital document (an answer that opens "...here's general guidance:" and then quotes the
+//     cannulation guide used to skip the check entirely).
+//   REFERENCE part — every sentence anywhere in the answer that names a textbook or standard: each number in it must be
+//     in a QUOTE. A sentence that doesn't name a book is general practice, exactly like an answer with no documents.
+// With no reference passages retrieved, the HOSPITAL part is the original check (plus the later-sentence fix).
 export function precheck(args: { body: string; quotes: string[]; question: string; sources: CheckSource[]; docNames: string[] }):
-  { needed: boolean; located: SourceQuote[]; problems: string[]; kbPart: string } {
+  { needed: boolean; located: SourceQuote[]; problems: string[]; kbPart: string; referenceOnly: boolean } {
   const { body, quotes, question, sources, docNames } = args
   const located: SourceQuote[] = quotes.map(text => ({ text, doc: locateQuote(text, sources) }))
-  const kbPart = knowledgeBasePart(body)
-  const opening = body.slice(0, 300)
-  const saysNoKB = /i don'?t have (an? )?(institutional|saved)|no (relevant )?(institutional|saved) (protocol|document|guidance)/i.test(opening)
-  // "I don't have an institutional protocol, but Hensley's says..." still gives numbers from a retrieved book, so
-  // a "no protocol" opening only skips the check when the answer names no reference book or standard (audit F6).
   const refNames = sources.filter(s => s.kind === 'textbook' || s.kind === 'standard').map(s => s.name)
-  const citesReference = refNames.length > 0 && (quotes.length > 0 || sourcesCiteKnowledgeBase(body, refNames)
-    || refNames.some(n => { const b = baseName(n); return b.length > 2 && kbPart.toLowerCase().includes(b) }))
+  const refSet = new Set(refNames)
+  const hospitalSources = sources.filter(s => !refSet.has(s.name))
+  const hospitalDocNames = docNames.filter(n => !refSet.has(n))
+  const skip = new Set<string>([...numberTokens(question), ...docNames.flatMap(n => numberTokens(n))])
+  const numsOf = (t: string) => numberTokens(withoutCitationNumbers(t)).filter(x => !skip.has(x))
+
+  // ── HOSPITAL part ──
+  const { kb: cutPart, rest } = splitAtSupplement(body)
+  const notRef = (u: string) => !refNames.length || !namesReference(u, refNames)
+  const after = answerUnits(rest).filter(u => u && notRef(u) && unitNamesDoc(u, hospitalDocNames))
+  const kept = refNames.length ? answerUnits(cutPart).filter(u => u && notRef(u)).join('\n') : cutPart
+  const hospitalPart = [kept, ...after].join('\n')
+  const opening = body.slice(0, 300)
+  const saysNoKB = /i don'?t have (an? )?(institutional|saved)|no (relevant )?(institutional|saved|specific institutional) (protocol|document|guidance)/i.test(opening)
+  // Quotes that belong to the hospital part: found in a hospital document, or found nowhere.
+  const hospitalQuotes = located.filter(q => !q.doc || !refSet.has(q.doc))
   // The answer claims knowledge-base material if it says so in a sentence, names a retrieved document anywhere
   // (in a sentence OR on the SOURCES line), or gives QUOTE lines (only asked for when numbers come from documents).
   // Before Dec 19 2026 only the in-sentence form counted, so answers citing the document only on SOURCES skipped
   // the check entirely (audit F1).
-  const attributes = /\b(per the|from the|according to|knowledge base|the .{0,60} (document|chart|protocol|guide))\b/i.test(kbPart)
-    || docNames.some(n => { const b = baseName(n); return b.length > 2 && kbPart.toLowerCase().includes(b) })
-    || sourcesCiteKnowledgeBase(body, docNames)
-    || quotes.length > 0
-  const skip = new Set<string>([...numberTokens(question), ...docNames.flatMap(n => numberTokens(n))])
-  const nums = numberTokens(withoutCitationNumbers(kbPart)).filter(t => !skip.has(t))
-  const needed = sources.length > 0 && (!saysNoKB || citesReference) && attributes && nums.length > 0
+  const attributes = /\b(per the|from the|according to|knowledge base|the .{0,60} (document|chart|protocol|guide))\b/i.test(hospitalPart)
+    || hospitalDocNames.some(n => { const b = baseName(n); return b.length > 2 && hospitalPart.toLowerCase().includes(b) })
+    || sourcesCiteKnowledgeBase(body, hospitalDocNames)
+    || hospitalQuotes.length > 0
+    || after.length > 0
+  const hospitalNums = numsOf(hospitalPart)
+  const hospitalNeeded = hospitalSources.length > 0 && (!saysNoKB || after.length > 0) && attributes && hospitalNums.length > 0
+
+  // ── REFERENCE part ──
+  const claims = referenceClaims(body, refNames)
+  const refText = claims.map(c => c.text).join('\n')
+  const refNums = numsOf(refText)
+  const referenceNeeded = refNums.length > 0
+
+  const needed = hospitalNeeded || referenceNeeded
+  const kbPart = [hospitalNeeded ? hospitalPart : '', referenceNeeded ? refText : ''].filter(Boolean).join('\n')
   const problems: string[] = []
-  if (!needed) return { needed, located, problems, kbPart }
+  if (!needed) return { needed, located, problems, kbPart, referenceOnly: false }
 
   const good = located.filter(q => q.doc)
-  if (quotes.length === 0) problems.push('COR gave numbers from your documents without showing the line they came from.')
-  for (const q of located) if (!q.doc) problems.push(`A line COR quoted was not found word-for-word in the document ("${q.text.slice(0, 120)}").`)
   const quoteNums = new Set(good.flatMap(q => numberTokens(q.text)))
-  const missing = nums.filter(t => !quoteNums.has(t))
-  if (missing.length > 0) problems.push(`These numbers are not in the quoted document text: ${missing.join(', ')}.`)
-  return { needed, located, problems, kbPart }
+  let hospitalProblems = 0
+  if (hospitalNeeded) {
+    if (hospitalQuotes.length === 0 && good.length === 0) problems.push('COR gave numbers from your documents without showing the line they came from.')
+    for (const q of hospitalQuotes) if (!q.doc) problems.push(`A line COR quoted was not found word-for-word in the document ("${q.text.slice(0, 120)}").`)
+    const missing = hospitalNums.filter(t => !quoteNums.has(t))
+    if (missing.length > 0) problems.push(`These numbers are not in the quoted document text: ${missing.join(', ')}.`)
+    hospitalProblems = problems.length
+  }
+  if (referenceNeeded) {
+    const books = Array.from(new Set(claims.filter(c => numsOf(c.text).length > 0).map(c => c.book)))
+    if (good.length === 0) problems.push(`COR gave numbers from ${books.join(', ')} without showing the line they came from.`)
+    const missing = refNums.filter(t => !quoteNums.has(t))
+    if (missing.length > 0 && good.length > 0) problems.push(`These numbers credited to ${books.join(', ')} are not in the quoted text: ${missing.join(', ')}.`)
+  }
+  return { needed, located, problems, kbPart, referenceOnly: hospitalProblems === 0 && problems.length > 0 }
 }
 
 // AI part of the check: does each value sit under the same label in the quote as in the answer?
@@ -257,6 +343,41 @@ Reply with JSON only, no other text: {"pass": true or false, "problems": ["short
   }
 }
 
+// The repair call used by checkAnswer (see there). Returns the corrected answer with its QUOTE lines, or null.
+async function repairReferenceAnswer(anthropic: Anthropic, question: string, answer: string, problems: string[], sources: CheckSource[]): Promise<string | null> {
+  const refs = sources.filter(s => s.kind === 'textbook' || s.kind === 'standard')
+  const passages = refs.map(s => `[From ${s.kind}: ${s.name}]\n${s.content}`).join('\n\n')
+  const prompt = `COR, a perfusion assistant, wrote the answer below. COR's source check rejected it:
+${problems.map(p => `- ${p}`).join('\n')}
+
+Fix ONLY that. Rules:
+- A sentence or bullet that names a book or standard may only give numbers that the book's passage below states. For each such number add a line "QUOTE: <text copied exactly, character for character, from that passage>" just before the SOURCES line. For a textbook, each QUOTE is one sentence or the shortest part of one.
+- If the passage does NOT state a number, take the book's name out of that sentence (or drop the number), and put it under "To supplement (general practice):" without crediting the book.
+- Remove any QUOTE line that is not copied exactly from a passage.
+- Change nothing else: same wording, same order, same hospital-document content, same QUOTE lines that are already right, same SOURCES line (drop a book from SOURCES only if nothing is credited to it any more).
+- Output the full corrected answer and nothing else.
+
+QUESTION: ${question}
+
+ANSWER:
+${answer}
+
+PASSAGES:
+${passages}`
+  try {
+    const res = await anthropic.messages.create({
+      model: 'claude-sonnet-4-6',
+      max_tokens: 2048,
+      messages: [{ role: 'user', content: prompt }],
+    }, { timeout: 60_000, maxRetries: 0 })
+    const text = res.content.flatMap(b => (b.type === 'text' ? [b.text] : [])).join('').trim()
+    return text || null
+  } catch (e) {
+    console.error('[answer check] repair failed', e)
+    return null
+  }
+}
+
 export async function checkAnswer(args: {
   anthropic: Anthropic
   answerWithQuotes: string
@@ -264,8 +385,20 @@ export async function checkAnswer(args: {
   sources: CheckSource[]
   docNames: string[]
 }): Promise<{ body: string; check: AnswerCheck }> {
-  const { body, quotes } = splitQuotes(args.answerWithQuotes)
-  const pre = precheck({ body, quotes, question: args.question, sources: args.sources, docNames: args.docNames })
+  let { body, quotes } = splitQuotes(args.answerWithQuotes)
+  let pre = precheck({ body, quotes, question: args.question, sources: args.sources, docNames: args.docNames })
+  let repaired = false
+  // One repair try when ONLY textbook/standard sentences failed (never for hospital documents, so a chart value can't
+  // be talked out of the check): COR adds the missing QUOTE lines, or takes the book's name off a number the book
+  // doesn't give and moves it to general practice. The repaired answer goes through the whole check again.
+  if (pre.needed && pre.referenceOnly) {
+    const fixed = await repairReferenceAnswer(args.anthropic, args.question, args.answerWithQuotes, pre.problems, args.sources)
+    if (fixed) {
+      const s2 = splitQuotes(fixed)
+      const pre2 = precheck({ body: s2.body, quotes: s2.quotes, question: args.question, sources: args.sources, docNames: args.docNames })
+      if (pre2.problems.length === 0) { body = s2.body; quotes = s2.quotes; pre = pre2; repaired = true }
+    }
+  }
   const found = pre.located.filter(q => q.doc)
   // What the user sees: textbook quotes cut to the sentence(s) with the answer's numbers (see trimTextbookQuote).
   const textbookNames = new Set(args.sources.filter(s => s.kind === 'textbook').map(s => s.name))
@@ -275,7 +408,7 @@ export async function checkAnswer(args: {
   const textbooks = args.sources.filter(s => s.kind === 'textbook')
   const run = textbooks.length > 0 ? longestCopiedRun(body, textbooks) : null
   const textbookCopy = run && run.words > COPY_RUN_LIMIT ? run : undefined
-  const done = (c: AnswerCheck) => ({ body, check: textbookCopy ? { ...c, textbookCopy } : c })
+  const done = (c: AnswerCheck) => ({ body, check: { ...c, ...(textbookCopy ? { textbookCopy } : {}), ...(repaired ? { repaired } : {}) } })
 
   if (!pre.needed) return done({ status: 'not_needed', quotes: shown, problems: [] })
   if (pre.problems.length > 0) return done({ status: 'blocked', quotes: shown, problems: pre.problems })

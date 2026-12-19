@@ -66,6 +66,50 @@ const sources = [hensley, elso, amsect]
   ok('hospital protocol answer works as before', r.needed && r.problems.length === 0, r.problems)
 }
 
+console.log('Sentence-level check (cases from the Dec 19 before/after run)')
+const FALTER = 'Cardiopulmonary Bypass (Falter, Perrino and Baker), second edition'
+const MATTE = 'Perfusion for Congenital Heart Surgery (Matte)'
+const GUIDE = 'Cannulation Guide.docx.pdf'
+const falter: CheckSource = { name: FALTER, kind: 'textbook', content: 'True heparin resistance is failure to reach the target ACT despite heparin doses up to 600 IU/kg. ACT should be measured every 20-30 minutes during CPB.' }
+const matte: CheckSource = { name: MATTE, kind: 'textbook', content: 'Weight 22-30 kg: SVC 16 Fr, IVC 20 Fr DLP angled metal tip.' }
+const guide: CheckSource = { name: GUIDE, kind: 'document', content: 'Weight 9-13 kg: arterial 12 Fr. Over 20 kg use the BSA chart.' }
+{
+  // #15: the only numbers sit after "To supplement (general practice):" but are credited to Falter. Used to skip the check.
+  const body = `Per the AmSECT standards, ACT is the required test.\n\nTo supplement (general practice): Falter, Perrino and Baker (2nd ed.) note that ACT is checked every 20-30 minutes during CPB.\n\nSOURCES: ${FALTER}`
+  const r = precheck({ body, quotes: [], question: 'What does AmSECT say about anticoagulation?', sources: [falter], docNames: [FALTER] })
+  ok('#15: numbers credited to a book after "To supplement" are checked', r.needed && r.problems.length > 0 && r.referenceOnly, r)
+  const r2 = precheck({ body, quotes: ['ACT should be measured every 20-30 minutes during CPB.'], question: 'What does AmSECT say about anticoagulation?', sources: [falter], docNames: [FALTER] })
+  ok('#15: ...and pass with the book sentence quoted', r2.needed && r2.problems.length === 0, r2.problems)
+}
+{
+  // #2: opening "...here's general guidance:" used to cut off the whole answer, hiding the guide's and Matte's numbers.
+  const body = `I don't have a saved protocol for pediatric MVR cannulation, but here's solid general guidance:\n- Per the cannulation guide in your knowledge base, 9-13 kg takes a 12 Fr arterial cannula.\n- Perfusion for Congenital Heart Surgery (Matte) recommends for 22-30 kg: SVC 16 Fr / IVC 20 Fr.\n\nSOURCES: ${GUIDE} | ${MATTE}`
+  const r = precheck({ body, quotes: [], question: '25 kg kid MVR cannulation?', sources: [guide, matte], docNames: [GUIDE, MATTE] })
+  ok('#2: hospital guide numbers after "general guidance:" are checked', r.needed && r.problems.some(p => p.includes('your documents')) && !r.referenceOnly, r.problems)
+  const r2 = precheck({ body, quotes: ['Weight 9-13 kg: arterial 12 Fr.', 'Weight 22-30 kg: SVC 16 Fr, IVC 20 Fr DLP angled metal tip.'], question: '25 kg kid MVR cannulation?', sources: [guide, matte], docNames: [GUIDE, MATTE] })
+  ok('#2: ...and pass with both quoted', r2.needed && r2.problems.length === 0, r2.problems)
+}
+{
+  // #14: "Step 1/2/3" are labels; general bullets that name no book are general practice; Falter's 600 IU/kg is quoted.
+  const body = `Confirm the problem first\n- Target for initiating CPB is typically ACT >= 480 s (some centers use 400 s)\nStep 1 — Give more heparin\n- As Falter, Perrino & Baker (2nd ed.) note, failure to reach target ACT with doses up to 600 IU/kg defines true resistance.\nStep 2 — FFP (2-4 units) if AT III is low\n\nSOURCES: ${FALTER}`
+  const r = precheck({ body, quotes: ['True heparin resistance is failure to reach the target ACT despite heparin doses up to 600 IU/kg.'], question: 'heparin resistance?', sources: [falter], docNames: [FALTER] })
+  ok('#14: book sentence quoted, general bullets and step labels not counted', r.needed && r.problems.length === 0, r.problems)
+  const r2 = precheck({ body, quotes: [], question: 'heparin resistance?', sources: [falter], docNames: [FALTER] })
+  ok('#14: ...but the book sentence without a quote is caught (reference-only, repairable)', r2.problems.length > 0 && r2.referenceOnly, r2)
+}
+{
+  // A sentence that names a book and ends with ":" covers the formula lines under it.
+  const body = `Falter et al. (2nd ed.) give this formula:\nHct = (TBV x 0.4) / (TBV + 1200)\n\nSOURCES: ${FALTER}`
+  const r = precheck({ body, quotes: [], question: 'neonatal prime Hct', sources: [falter], docNames: [FALTER] })
+  ok('formula under a "Book says:" line is checked', r.needed && r.problems.length > 0, r)
+}
+{
+  // Before/after equivalence: no reference passages retrieved -> the original hospital check (incident answer still blocked).
+  const body = 'Per the Cannulation Guide, a 1.62 BSA patient needs a 20 Fr femoral arterial cannula.\n\nSOURCES: Cannulation Guide'
+  const r = precheck({ body, quotes: [], question: '1.62 bsa what fem cannulas do i need', sources: [guide], docNames: [GUIDE] })
+  ok('hospital-only answer without quotes still blocked (not repairable)', r.needed && r.problems.length > 0 && !r.referenceOnly, r)
+}
+
 console.log('Showing textbook quotes')
 {
   const long = 'Sweep gas flow controls CO2 removal. In adults, initial sweep flow is usually set equal to blood flow and adjusted to the PaCO2. Oxygenation depends on blood flow. Recirculation lowers efficiency.'

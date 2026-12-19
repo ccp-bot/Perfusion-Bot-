@@ -23,45 +23,58 @@ export type ReferenceBook = {
   kind: ReferenceKind
   citation: string   // full reference, research-paper style
   public: boolean    // free to read online (standards) vs a purchased book
+  aliases: string[]  // lower-case words that mean an answer sentence names this book (see namesReference)
 }
 
 export const REFERENCE_BOOKS: ReferenceBook[] = [
   // Standards — free public PDFs from AmSECT; quotable word for word.
   { source: '2023 AmSECT S&G for Perfusion Practice_Digital edition.pdf', name: 'AmSECT Standards and Guidelines for Perfusion Practice', kind: 'standard', public: true,
-    citation: 'American Society of ExtraCorporeal Technology. Standards and Guidelines for Perfusion Practice. AmSECT; 2023.' },
+    citation: 'American Society of ExtraCorporeal Technology. Standards and Guidelines for Perfusion Practice. AmSECT; 2023.' , aliases: ['amsect standards and guidelines for perfusion practice', 'amsect standards', 'amsect s&g', 'amsect guidelines', 'amsect'] },
   { source: 'AmSECT_MCS_SG_2016_regulatory final.pdf', name: 'AmSECT Standards and Guidelines for Mechanical Circulatory Support', kind: 'standard', public: true,
-    citation: 'American Society of ExtraCorporeal Technology. Standards and Guidelines for Mechanical Circulatory Support. AmSECT; 2016.' },
+    citation: 'American Society of ExtraCorporeal Technology. Standards and Guidelines for Mechanical Circulatory Support. AmSECT; 2016.' , aliases: ['mechanical circulatory support standards', 'amsect mcs', 'amsect standards and guidelines for mechanical'] },
   { source: 'Pediatric Standards & Guidelines 2025-03-19 (1).pdf', name: 'AmSECT Standards and Guidelines for Pediatric and Congenital Perfusion Practice', kind: 'standard', public: true,
-    citation: 'American Society of ExtraCorporeal Technology. Standards and Guidelines for Pediatric and Congenital Perfusion Practice. AmSECT; 2025.' },
+    citation: 'American Society of ExtraCorporeal Technology. Standards and Guidelines for Pediatric and Congenital Perfusion Practice. AmSECT; 2025.' , aliases: ['pediatric and congenital perfusion practice', 'amsect pediatric', 'pediatric standards'] },
   { source: 'DO2 Reference Chart pdf.pdf', name: 'Oxygen Delivery Calculation Chart', kind: 'standard', public: true,
-    citation: 'Oxygen Delivery (DO2) Calculation Chart. Reference chart; publisher not recorded.' },
+    citation: 'Oxygen Delivery (DO2) Calculation Chart. Reference chart; publisher not recorded.' , aliases: ['oxygen delivery calculation chart', 'do2 chart', 'do2 reference chart'] },
   { source: 'Orientation and Onboarding Template_docx.pdf', name: 'Orientation and Onboarding Template', kind: 'standard', public: true,
-    citation: 'Orientation and Onboarding Template. Perfusion department resource; publisher not recorded.' },
+    citation: 'Orientation and Onboarding Template. Perfusion department resource; publisher not recorded.' , aliases: ['orientation and onboarding template'] },
   { source: 'Supply Management Resource.pdf', name: 'Supply Chain Management Resource', kind: 'standard', public: true,
-    citation: 'Supply Chain Management Resource. Perfusion department resource; publisher not recorded.' },
+    citation: 'Supply Chain Management Resource. Perfusion department resource; publisher not recorded.' , aliases: ['supply chain management resource', 'supply management resource'] },
 
   // Textbooks — purchased, copyrighted books; own words, short quotes, always cited.
   { source: 'Barbara J. Aehlert - ACLS Study Guide-Elsevier (2021).pdf', name: 'ACLS Study Guide, sixth edition', kind: 'textbook', public: false,
-    citation: 'Aehlert B. ACLS Study Guide. 6th ed. Elsevier; 2021.' },
+    citation: 'Aehlert B. ACLS Study Guide. 6th ed. Elsevier; 2021.' , aliases: ['acls study guide', 'aehlert'] },
   { source: 'David Taggart, Yasir Abu-Omar - Core Concepts in Cardiac Surgery-Oxford University Press (2018) (1).pdf', name: 'Core Concepts in Cardiac Surgery', kind: 'textbook', public: false,
-    citation: 'Taggart D, Abu-Omar Y, eds. Core Concepts in Cardiac Surgery. Oxford University Press; 2018.' },
+    citation: 'Taggart D, Abu-Omar Y, eds. Core Concepts in Cardiac Surgery. Oxford University Press; 2018.' , aliases: ['core concepts in cardiac surgery', 'taggart'] },
   { source: 'Florian Falter, Albert C. Perrino, Jr., Robert A. Baker - Cardiopulmonary Bypass-Cambridge University Press (2022).pdf', name: 'Cardiopulmonary Bypass (Falter, Perrino and Baker), second edition', kind: 'textbook', public: false,
-    citation: 'Falter F, Perrino AC Jr, Baker RA, eds. Cardiopulmonary Bypass. 2nd ed. Cambridge University Press; 2022.' },
+    citation: 'Falter F, Perrino AC Jr, Baker RA, eds. Cardiopulmonary Bypass. 2nd ed. Cambridge University Press; 2022.' , aliases: ['falter', 'perrino'] },
   { source: 'Glenn P. Gravlee, Karsten Bartels, Andrew D. Shaw - Hensley’s Practical Approach to Cardiothoracic Anesthesia-LWW Wolters Kluwer (2018).pdf', name: "Hensley's Practical Approach to Cardiothoracic Anesthesia, sixth edition", kind: 'textbook', public: false,
-    citation: "Gravlee GP, Bartels K, Shaw AD, eds. Hensley's Practical Approach to Cardiothoracic Anesthesia. 6th ed. Wolters Kluwer; 2018." },
+    citation: "Gravlee GP, Bartels K, Shaw AD, eds. Hensley's Practical Approach to Cardiothoracic Anesthesia. 6th ed. Wolters Kluwer; 2018." , aliases: ['hensley'] },
   { source: 'Linda B. Mongero, James R. Beck - On Bypass_ Advanced Perfusion Techniques (Current Cardiac Surgery)-Humana Press (2008).pdf', name: 'On Bypass: Advanced Perfusion Techniques', kind: 'textbook', public: false,
-    citation: 'Mongero LB, Beck JR, eds. On Bypass: Advanced Perfusion Techniques. Humana Press; 2008.' },
+    citation: 'Mongero LB, Beck JR, eds. On Bypass: Advanced Perfusion Techniques. Humana Press; 2008.' , aliases: ['on bypass:', 'on bypass (', 'advanced perfusion techniques', 'mongero'] },
   { source: "Mulroney, Susan E._Myers, Adam K._Netter, Frank Henry - Netter's essential physiology-Elsevier (2016).pdf", name: "Netter's Essential Physiology, second edition", kind: 'textbook', public: false,
-    citation: "Mulroney SE, Myers AK. Netter's Essential Physiology. 2nd ed. Elsevier; 2016." },
+    citation: "Mulroney SE, Myers AK. Netter's Essential Physiology. 2nd ed. Elsevier; 2016." , aliases: ['netter'] },
   { source: 'Terence Gourlay, Serdar Gunaydin - Minimized cardiopulmonary bypass techniques and technologies.pdf', name: 'Minimized Cardiopulmonary Bypass Techniques and Technologies', kind: 'textbook', public: false,
-    citation: 'Gourlay T, Gunaydin S, eds. Minimized Cardiopulmonary Bypass Techniques and Technologies. Woodhead Publishing; 2012.' },
+    citation: 'Gourlay T, Gunaydin S, eds. Minimized Cardiopulmonary Bypass Techniques and Technologies. Woodhead Publishing; 2012.' , aliases: ['minimized cardiopulmonary bypass', 'gourlay', 'gunaydin'] },
   { source: '- Extracorporeal Life Support-The ELSO Red Book, 6e-Extracorporeal Life Support Organization (2022).pdf', name: 'ELSO Red Book (Extracorporeal Life Support), sixth edition', kind: 'textbook', public: false,
-    citation: 'MacLaren G, Brodie D, Lorusso R, Peek G, Thiagarajan R, Vercaemst L, eds. Extracorporeal Life Support: The ELSO Red Book. 6th ed. Extracorporeal Life Support Organization; 2022.' },
+    citation: 'MacLaren G, Brodie D, Lorusso R, Peek G, Thiagarajan R, Vercaemst L, eds. Extracorporeal Life Support: The ELSO Red Book. 6th ed. Extracorporeal Life Support Organization; 2022.' , aliases: ['red book'] },
   { source: 'Gregory S. Matte - Perfusion for Congenital Heart Surgery_ Notes on Cardiopulmonary Bypass for a Complex Patient Population-Wiley-Blackwell (2015).pdf', name: 'Perfusion for Congenital Heart Surgery (Matte)', kind: 'textbook', public: false,
-    citation: 'Matte GS. Perfusion for Congenital Heart Surgery: Notes on Cardiopulmonary Bypass for a Complex Patient Population. Wiley-Blackwell; 2015.' },
+    citation: 'Matte GS. Perfusion for Congenital Heart Surgery: Notes on Cardiopulmonary Bypass for a Complex Patient Population. Wiley-Blackwell; 2015.' , aliases: ['matte', 'perfusion for congenital heart surgery'] },
 ]
 
 const BY_NAME = new Map(REFERENCE_BOOKS.map(b => [b.name, b]))
+
+// Does this sentence name one of these reference books? Matches the book's exact name or one of its aliases.
+// 'amsect' alone counts only for the adult standard, and only when that standard was retrieved.
+export function namesReference(sentence: string, names: string[]): string | null {
+  const t = sentence.toLowerCase().replace(/[\u2018\u2019]/g, "'")
+  for (const n of names) {
+    const book = BY_NAME.get(n)
+    if (t.includes(n.toLowerCase())) return n
+    if (book && book.aliases.some(a => (/^[a-z]+$/.test(a) ? new RegExp(`\\b${a}\\b`).test(t) : t.includes(a)))) return n
+  }
+  return null
+}
 export function referenceBook(name: string | null | undefined): ReferenceBook | undefined {
   return name ? BY_NAME.get(name) : undefined
 }
@@ -93,6 +106,9 @@ TEXTBOOKS are copyrighted books. Use them the way a research paper does:
 - Name the book IN THE SENTENCE that uses it, with its edition, e.g. "Hensley's (6th ed.) explains that ..." or "According to the ELSO Red Book (6th ed.), ...". This overrides the no-inline-citations rule for textbooks only. If the passage shows a chapter or section title, you may name it. NEVER give page or chapter numbers: the passages do not carry them, so any number you gave would be invented. Do not write publication years in the answer body.
 - List each textbook you used on the SOURCES line by its exact NAME (the NAME in "[From textbook: NAME | ...]").
 - A number you take from a textbook still needs a QUOTE line (see SOURCE QUOTES). For a textbook, each QUOTE must be ONE sentence, or the shortest part of one, that shows the value and what it belongs to.` : ''}
+NUMBERS AND BOOKS — COR checks every sentence or bullet that names a book or standard: each number in it must appear in one of your QUOTE lines copied from THAT book's passage above.
+- Only put a number in a sentence that names a book if the passage above states that number. Quote it.
+- A number from your general knowledge goes in its own bullet that does NOT name a book, under "To supplement (general practice):". Never credit a book with a number its passage doesn't show.
 STANDARDS (AmSECT Standards and Guidelines and similar published standards) are public documents: you may quote them word for word like any document above. Name them in the answer and on the SOURCES line by their exact NAME.
 ${passages}`
 }

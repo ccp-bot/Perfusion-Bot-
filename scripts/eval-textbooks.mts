@@ -12,6 +12,8 @@
 // Run (needs .env.local with NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY):
 //   npx tsx scripts/eval-textbooks.mts [groupId=1] [out=evals/textbooks-before-after.md]
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { execSync } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
 import Anthropic from '@anthropic-ai/sdk'
 import OpenAI from 'openai'
 import { createClient } from '@supabase/supabase-js'
@@ -25,6 +27,13 @@ if (existsSync('.env.local')) {
     if (m && !process.env[m[1]]) process.env[m[1]] = m[2].replace(/^["']|["']$/g, '')
   }
 }
+// BEFORE is checked with the answer check exactly as it is live on main (fetched from git), AFTER with this branch's.
+let liveCheck: typeof checkAnswer = checkAnswer
+try {
+  execSync('git fetch -q origin main')
+  writeFileSync('scripts/.answerCheck-main.ts', execSync('git show origin/main:app/lib/answerCheck.ts').toString())
+  liveCheck = (await import(pathToFileURL(process.cwd() + '/scripts/.answerCheck-main.ts').href)).checkAnswer
+} catch (e) { console.warn('Could not load main\'s answer check; BEFORE uses this branch\'s check.', e) }
 const groupId = process.argv[2] || '1'
 const outPath = process.argv[3] || 'evals/textbooks-before-after.md'
 const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } })
@@ -105,7 +114,7 @@ async function taughtRules() {
 
 const docName = (d: any) => (d.source_file && d.source_file !== 'Manual Entry' && d.source_file !== '__folder__' ? d.source_file : 'Saved note/entry')
 
-async function answer(question: string, docs: any[], refs: ReferenceDoc[], rules: string[]) {
+async function answer(question: string, docs: any[], refs: ReferenceDoc[], rules: string[], check_: typeof checkAnswer) {
   const context = docs.map(d => `[From document: ${docName(d)}]\n${d.content}`).join('\n\n')
   const overrideSection = rules.length
     ? `\n\nCORRECTIONS YOU MUST APPLY (taught by the COR team and this institution) — these are AUTHORITATIVE and OVERRIDE everything below, including saved protocol documents and your own general knowledge. If a protocol document or your default answer conflicts with any rule here, FOLLOW THE RULE.
@@ -119,7 +128,7 @@ Apply these SILENTLY and naturally — just give the corrected answer as if it w
     ...refs.map(r => ({ name: r.source_file, content: r.content, kind: referenceKindOf(r.category) || 'standard' as const })),
     ...rules.map(r => ({ name: 'Taught rule', content: r })),
   ]
-  const { body, check } = await checkAnswer({ anthropic, answerWithQuotes: raw, question, sources, docNames: usedDocs })
+  const { body, check } = await check_({ anthropic, answerWithQuotes: raw, question, sources, docNames: usedDocs })
   const textbooks = sources.filter(s => s.kind === 'textbook')
   const copy = textbooks.length ? longestCopiedRun(body, textbooks) : { words: 0, doc: null, sample: '' }
   const tbQuotes = check.quotes.filter(q => textbooks.some(t => t.name === q.doc))
@@ -131,7 +140,7 @@ const rows: any[] = []
 for (const q of QUESTIONS) {
   process.stdout.write(`${q} ... `)
   const { docs, refs } = await retrieve(q)
-  const [before, after] = await Promise.all([answer(q, docs, [], rules), answer(q, docs, refs, rules)])
+  const [before, after] = await Promise.all([answer(q, docs, [], rules, liveCheck), answer(q, docs, refs, rules, checkAnswer)])
   rows.push({ q, docs: docs.map(docName), refs: refs.map(r => r.source_file), before, after })
   console.log(`${before.check.status} -> ${after.check.status}, refs ${refs.length}, copied run ${after.copy.words}`)
 }
@@ -139,8 +148,8 @@ for (const q of QUESTIONS) {
 const esc = (s: string) => s.replace(/\r/g, '')
 const lines: string[] = []
 lines.push(`# Textbook answers: before vs after (audit F6)`, '', `Run ${new Date().toISOString()} · hospital group ${groupId} · model claude-sonnet-4-6 · ${QUESTIONS.length} questions`, '')
-lines.push('| # | Question | Reference passages added | Check before | Check after | Longest copied run (words) | Textbook quote lengths (words) |', '|---|---|---|---|---|---|---|')
-rows.forEach((r, i) => lines.push(`| ${i + 1} | ${r.q} | ${r.refs.length ? r.refs.join('; ') : '(none)'} | ${r.before.check.status} | ${r.after.check.status} | ${r.after.copy.words} | ${r.after.tbQuoteWords.join(', ') || '-'} |`))
+lines.push('| # | Question | Reference passages added | Check before (live) | Check after (this branch) | Longest copied run (words) | Textbook quote lengths (words) |', '|---|---|---|---|---|---|---|')
+rows.forEach((r, i) => lines.push(`| ${i + 1} | ${r.q} | ${r.refs.length ? r.refs.join('; ') : '(none)'} | ${r.before.check.status} | ${r.after.check.status}${r.after.check.repaired ? ' (after one repair)' : ''} | ${r.after.copy.words} | ${r.after.tbQuoteWords.join(', ') || '-'} |`))
 rows.forEach((r, i) => {
   lines.push('', `## ${i + 1}. ${r.q}`, '', `Documents (same in both): ${r.docs.join('; ') || '(none)'}`, `Reference passages (after only): ${r.refs.join('; ') || '(none)'}`, '')
   for (const [label, a] of [['BEFORE', r.before], ['AFTER', r.after]] as const) {
