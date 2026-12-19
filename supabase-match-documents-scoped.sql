@@ -11,6 +11,9 @@
 --
 -- RUN ORDER: any time (before or after the code). Until it exists, the chat route falls back to match_documents.
 -- Run once in Supabase -> SQL Editor. Safe to run again. Changes no data and does not touch match_documents.
+-- Dec 2026 (audit F6): also leaves out the reference library (GLOBAL rows with category Textbook or Standard), which
+-- match_reference_library (supabase-match-reference-library.sql) searches on its own. Before the relabel no row has
+-- those categories, so this line changes nothing until supabase-relabel-reference-library.sql runs.
 -- To undo: drop function public.match_documents_scoped(vector, double precision, integer, text, text, boolean);
 
 create or replace function public.match_documents_scoped(
@@ -53,6 +56,8 @@ as $$
         d.category is distinct from 'TeamChat'
         or (p_include_team_chat and d.user_id::text = p_user_id)
       )
+      -- Reference library (textbooks + standards, audit F6) is searched separately by match_reference_library.
+      and not (coalesce(d.institution_id, '') = 'GLOBAL' and coalesce(d.category, '') in ('Textbook', 'Standard'))
     -- "offset 0" keeps Postgres from pushing the similarity test down into this scan, so embeddings are only
     -- read for the rows that passed the filter above (otherwise it scores every row first).
     offset 0

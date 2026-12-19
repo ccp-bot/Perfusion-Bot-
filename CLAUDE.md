@@ -146,6 +146,13 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
   (ivfflat/HNSW) index. If that function is missing it falls back to match_documents (60 matches across EVERY
   hospital, filtered in JS — heavy on Disk IO). The keyword pass still reads 100 rows across hospitals and filters
   afterwards; failures log [retrieval].
+- Reference library (audit F6, app/lib/referenceLibrary.ts): textbooks (category 'Textbook') and AmSECT standards
+  ('Standard'), institution_id 'GLOBAL', source_file = short book name with no digits. match_reference_library
+  (supabase-match-reference-library.sql) searches them on their own; the chat ADDS up to 3 passages after the usual
+  documents (match_documents_scoped leaves them out). Textbooks: own words, at most a sentence or two quoted, book +
+  edition named, never page numbers; standards may be quoted. /api/document shows a textbook's citation, never its text.
+  The system prompt lives in app/lib/chatPrompt.ts. Tests: npx tsx scripts/test-answer-check-textbooks.mts;
+  before/after answers: npx tsx scripts/eval-textbooks.mts (needs .env.local keys).
 
 ## Environment Variables (in .env.local and Vercel)
 - NEXT_PUBLIC_SUPABASE_URL=https://sqnosvhrvctucmvrogev.supabase.co

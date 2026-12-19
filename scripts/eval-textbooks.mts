@@ -1,0 +1,154 @@
+// Before/after answers for the reference library (textbooks + AmSECT standards) — audit F6, Dec 2026.
+//
+// For each question it builds COR's answer twice with the live prompt (app/lib/chatPrompt.ts):
+//   BEFORE = today's documents only (what the live chat sends now)
+//   AFTER  = the same documents + up to REFERENCE_SLOTS reference passages, with the textbook rules
+// and runs the real answer check (app/lib/answerCheck.ts, including the Claude label check) on both.
+// It also measures how many words in a row the AFTER answer copied from a textbook, and how long its textbook quotes are.
+//
+// Read-only: it never writes to the database. Works before AND after supabase-relabel-reference-library.sql:
+// before the relabel, reference passages are found among the old 'hospital_a' rows by metadata.source.
+//
+// Run (needs .env.local with NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY):
+//   npx tsx scripts/eval-textbooks.mts [groupId=1] [out=evals/textbooks-before-after.md]
+import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import Anthropic from '@anthropic-ai/sdk'
+import OpenAI from 'openai'
+import { createClient } from '@supabase/supabase-js'
+import { buildChatSystemPrompt, buildInstitutionalSection } from '../app/lib/chatPrompt'
+import { buildReferenceSection, longestCopiedRun, REFERENCE_BOOKS, REFERENCE_SLOTS, isReferenceRow, referenceKindOf, type ReferenceDoc } from '../app/lib/referenceLibrary'
+import { checkAnswer, type CheckSource } from '../app/lib/answerCheck'
+
+if (existsSync('.env.local')) {
+  for (const line of readFileSync('.env.local', 'utf8').split(/\r?\n/)) {
+    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/)
+    if (m && !process.env[m[1]]) process.env[m[1]] = m[2].replace(/^["']|["']$/g, '')
+  }
+}
+const groupId = process.argv[2] || '1'
+const outPath = process.argv[3] || 'evals/textbooks-before-after.md'
+const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } })
+const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! })
+const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY!, timeout: 100_000, maxRetries: 1 })
+
+const QUESTIONS = [
+  // Real questions from COR Reports
+  '1.62 bsa what fem cannulas do i need',
+  '25 kg kid I’m doing an MVR. What cannulation should I do?',
+  'On bypass doing zero balance ultrafiltration, how much should I take off?',
+  'avr today. what do i need to know',
+  'What is NRP',
+  'Catrip is doing a MVR today. what do i need?',
+  // Questions the textbooks and standards cover
+  'What ACT do I need before going on bypass?',
+  'What DO2 should I target on bypass and how do I calculate it?',
+  'Starting VV ECMO on an adult, what initial blood flow and sweep should I use?',
+  'Massive air embolism on CPB, what are the steps?',
+  'Alpha-stat vs pH-stat, when do I use each?',
+  'What causes harlequin syndrome on VA ECMO and how do I fix it?',
+  'Neonatal CPB prime: what hematocrit should I aim for and how do I calculate the blood needed?',
+  'How do I manage heparin resistance before bypass?',
+  'What does AmSECT say about monitoring anticoagulation on bypass?',
+  'del Nido cardioplegia dose and redosing interval?',
+]
+
+const BY_SOURCE = new Map(REFERENCE_BOOKS.map(b => [b.source, b]))
+const STOP = new Set(['need','with','what','does','your','this','that','from','have','they','will','about','give','patient','using','used','should','when','were','here','there','their','would','much','many','some','then','than','into','over','under','also','like','want','tell','make','these','those','them','please'])
+
+// Same rules as app/api/chat/route.ts (no user id: no personal docs or notes, like a member who saved none).
+const inGroup = (info: any) => info && !info.archived && (info.institution_id === 'GLOBAL' || String(info.group_id) === String(groupId))
+
+async function retrieve(question: string) {
+  const emb = (await openai.embeddings.create({ model: 'text-embedding-3-small', input: question })).data[0].embedding
+  // Usual documents — exactly the live path (match_documents_scoped leaves the reference library out).
+  const { data: sem, error } = await db.rpc('match_documents_scoped', { query_embedding: emb, match_threshold: 0.4, match_count: 10, p_group_id: groupId, p_user_id: null, p_include_team_chat: false })
+  if (error) throw new Error(`match_documents_scoped: ${error.message}`)
+  const semanticDocs = (sem || []).filter((m: any) => inGroup(m) && !isReferenceRow(m) && m.category !== 'TeamChat').slice(0, 5)
+  const terms = Array.from(new Set((question.toLowerCase().match(/[a-z]{4,}/g) || []).filter(w => !STOP.has(w)))).slice(0, 8)
+  let keywordDocs: any[] = []
+  if (terms.length) {
+    const { data: kw } = await db.from('documents').select('id, content, group_id, institution_id, archived, source_file, user_id')
+      .in('category', ['Protocol', 'Policy', 'Equipment']).or(terms.map(t => `content.ilike.%${t}%`).join(',')).limit(100)
+    keywordDocs = (kw || []).filter(inGroup).map((d: any) => ({ ...d, score: terms.filter(t => (d.content || '').toLowerCase().includes(t)).length }))
+      .sort((a: any, b: any) => b.score - a.score).slice(0, 3)
+  }
+  const seen = new Set<any>(); const finalDocs: any[] = []
+  for (const d of [...keywordDocs, ...semanticDocs]) if (!seen.has(d.id)) { seen.add(d.id); finalDocs.push(d) }
+  const docs = finalDocs.slice(0, 6)
+
+  // Reference passages: the new function once the relabel has run, otherwise the old rows, found the same way.
+  let refs: ReferenceDoc[] = []
+  const lib = await db.rpc('match_reference_library', { query_embedding: emb, match_threshold: 0.4, match_count: REFERENCE_SLOTS })
+  if (!lib.error && (lib.data || []).length > 0) {
+    refs = (lib.data || []).map((d: any) => ({ id: d.id, content: d.content, source_file: d.source_file, category: d.category }))
+  } else {
+    const { data: all, error: e2 } = await db.rpc('match_documents', { query_embedding: emb, match_threshold: 0.4, match_count: 60 })
+    if (e2) throw new Error(`match_documents: ${e2.message}`)
+    const ids = (all || []).map((m: any) => m.id)
+    const { data: meta } = ids.length ? await db.from('documents').select('id, institution_id, source_file, user_id, group_id, metadata').in('id', ids) : { data: [] as any[] }
+    const byId = new Map((meta || []).map((m: any) => [m.id, m]))
+    for (const m of all || []) {
+      const info: any = byId.get(m.id)
+      const book = info && info.institution_id === 'hospital_a' && !info.source_file && !info.user_id && !info.group_id ? BY_SOURCE.get(info.metadata?.source) : undefined
+      if (book && refs.length < REFERENCE_SLOTS) refs.push({ id: m.id, content: m.content, source_file: book.name, category: book.kind === 'textbook' ? 'Textbook' : 'Standard' })
+    }
+  }
+  refs = refs.filter(r => !seen.has(r.id))
+  return { docs, refs }
+}
+
+async function taughtRules() {
+  const { data: g } = await db.from('documents').select('content').eq('institution_id', 'GLOBAL').eq('category', 'Protocol').is('source_file', null).neq('archived', true).limit(50)
+  const { data: t } = await db.from('documents').select('content').eq('group_id', groupId).eq('folder', 'Team Rules').neq('archived', true).limit(50)
+  return [...(g || []), ...(t || [])].map((r: any) => (r.content || '').trim()).filter(Boolean)
+}
+
+const docName = (d: any) => (d.source_file && d.source_file !== 'Manual Entry' && d.source_file !== '__folder__' ? d.source_file : 'Saved note/entry')
+
+async function answer(question: string, docs: any[], refs: ReferenceDoc[], rules: string[]) {
+  const context = docs.map(d => `[From document: ${docName(d)}]\n${d.content}`).join('\n\n')
+  const overrideSection = rules.length
+    ? `\n\nCORRECTIONS YOU MUST APPLY (taught by the COR team and this institution) — these are AUTHORITATIVE and OVERRIDE everything below, including saved protocol documents and your own general knowledge. If a protocol document or your default answer conflicts with any rule here, FOLLOW THE RULE.
+Apply these SILENTLY and naturally — just give the corrected answer as if it were always the right one. Do NOT announce that a correction was applied, do NOT write "per institutional correction" or similar, do NOT explain why, and do NOT state obvious facts. Keep the answer clean and concise:\n- ${rules.join('\n- ')}` : ''
+  const system = buildChatSystemPrompt({ templatesSection: '', overrideSection, institutionalSection: buildInstitutionalSection(context), referenceSection: buildReferenceSection(refs), notesSection: '' })
+  const res = await anthropic.messages.create({ model: 'claude-sonnet-4-6', max_tokens: 2048, system, messages: [{ role: 'user', content: question }] })
+  const raw = res.content.flatMap(b => (b.type === 'text' ? [b.text] : [])).join('\n').trim()
+  const usedDocs = Array.from(new Set([...docs.map(d => d.source_file), ...refs.map(r => r.source_file)].filter(n => n && n !== 'Manual Entry' && n !== '__folder__')))
+  const sources: CheckSource[] = [
+    ...docs.map(d => ({ name: docName(d), content: d.content || '' })),
+    ...refs.map(r => ({ name: r.source_file, content: r.content, kind: referenceKindOf(r.category) || 'standard' as const })),
+    ...rules.map(r => ({ name: 'Taught rule', content: r })),
+  ]
+  const { body, check } = await checkAnswer({ anthropic, answerWithQuotes: raw, question, sources, docNames: usedDocs })
+  const textbooks = sources.filter(s => s.kind === 'textbook')
+  const copy = textbooks.length ? longestCopiedRun(body, textbooks) : { words: 0, doc: null, sample: '' }
+  const tbQuotes = check.quotes.filter(q => textbooks.some(t => t.name === q.doc))
+  return { body, check, copy, tbQuoteWords: tbQuotes.map(q => q.text.split(/\s+/).length) }
+}
+
+const rules = await taughtRules()
+const rows: any[] = []
+for (const q of QUESTIONS) {
+  process.stdout.write(`${q} ... `)
+  const { docs, refs } = await retrieve(q)
+  const [before, after] = await Promise.all([answer(q, docs, [], rules), answer(q, docs, refs, rules)])
+  rows.push({ q, docs: docs.map(docName), refs: refs.map(r => r.source_file), before, after })
+  console.log(`${before.check.status} -> ${after.check.status}, refs ${refs.length}, copied run ${after.copy.words}`)
+}
+
+const esc = (s: string) => s.replace(/\r/g, '')
+const lines: string[] = []
+lines.push(`# Textbook answers: before vs after (audit F6)`, '', `Run ${new Date().toISOString()} · hospital group ${groupId} · model claude-sonnet-4-6 · ${QUESTIONS.length} questions`, '')
+lines.push('| # | Question | Reference passages added | Check before | Check after | Longest copied run (words) | Textbook quote lengths (words) |', '|---|---|---|---|---|---|---|')
+rows.forEach((r, i) => lines.push(`| ${i + 1} | ${r.q} | ${r.refs.length ? r.refs.join('; ') : '(none)'} | ${r.before.check.status} | ${r.after.check.status} | ${r.after.copy.words} | ${r.after.tbQuoteWords.join(', ') || '-'} |`))
+rows.forEach((r, i) => {
+  lines.push('', `## ${i + 1}. ${r.q}`, '', `Documents (same in both): ${r.docs.join('; ') || '(none)'}`, `Reference passages (after only): ${r.refs.join('; ') || '(none)'}`, '')
+  for (const [label, a] of [['BEFORE', r.before], ['AFTER', r.after]] as const) {
+    lines.push(`### ${label} — answer check: ${a.check.status}${a.check.problems.length ? ` (${a.check.problems.join(' ')})` : ''}`, '', esc(a.body), '')
+    if (a.check.quotes.length) lines.push('Quotes shown:', ...a.check.quotes.map((q: any) => `> "${q.text}" — ${q.doc}`), '')
+  }
+  if (r.after.copy.words) lines.push(`Longest run copied from a textbook in AFTER: ${r.after.copy.words} words (${r.after.copy.doc}): "${r.after.copy.sample}"`)
+})
+writeFileSync(outPath, lines.join('\n'))
+writeFileSync(outPath.replace(/\.md$/, '.json'), JSON.stringify(rows, null, 2))
+console.log(`\nWrote ${outPath}`)

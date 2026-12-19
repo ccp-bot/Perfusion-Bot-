@@ -13,11 +13,16 @@
 // The verified quotes are shown under every answer so a perfusionist can see where each number came from.
 
 import Anthropic from '@anthropic-ai/sdk'
+import { COPY_RUN_LIMIT, TEXTBOOK_QUOTE_MAX_SENTENCES, TEXTBOOK_QUOTE_MAX_WORDS, longestCopiedRun } from './referenceLibrary'
 
-export type CheckSource = { name: string; content: string }
+// kind: 'textbook' and 'standard' come from the reference library (app/lib/referenceLibrary.ts); anything else is a
+// hospital document, IFU, taught rule or note.
+export type CheckSource = { name: string; content: string; kind?: 'textbook' | 'standard' | 'document' }
 export type SourceQuote = { text: string; doc: string | null }
 export type AnswerCheckStatus = 'not_needed' | 'verified' | 'blocked' | 'unchecked'
-export type AnswerCheck = { status: AnswerCheckStatus; quotes: SourceQuote[]; problems: string[] }
+// textbookCopy: the longest run of words the answer copied from a textbook, when it is over COPY_RUN_LIMIT
+// (logged for review; it never withholds an answer).
+export type AnswerCheck = { status: AnswerCheckStatus; quotes: SourceQuote[]; problems: string[]; textbookCopy?: { words: number; doc: string | null; sample: string } }
 
 // Normalize text so a faithful quote matches the document despite curly quotes, dashes, spacing or bold marks.
 export function norm(s: string): string {
@@ -58,6 +63,16 @@ export function numberTokens(s: string): string[] {
   return Array.from(new Set(found.map(x => x.replace(/\s+/g, ''))))
 }
 
+// Numbers that are part of a citation, not a clinical value: "6th ed.", "sixth edition" has none, "(2018)",
+// "chapter 12", "section 4.2". Removed before the answer's numbers are counted, so naming a textbook's edition never
+// needs a QUOTE (and never blocks an answer). Only used on the answer, never on quotes or documents.
+export function withoutCitationNumbers(s: string): string {
+  return (s || '')
+    .replace(/\b\d{1,2}(?:st|nd|rd|th)\s*(?:ed\b\.?|edition\b)/gi, ' ')
+    .replace(/\(\s*(?:19|20)\d{2}\s*\)/g, ' ')
+    .replace(/\b(?:chapter|ch\.|section)\s+\d+(?:\.\d+)*/gi, ' ')
+}
+
 // The most text a quote may silently skip between two of its pieces. Enough to drop a sentence or two inside one
 // table row or paragraph ("Neck arterial 18 Fr Fem-Flex."), not enough to stitch two different rows together.
 const MAX_SKIP = 200
@@ -83,6 +98,12 @@ function inOrderNearby(hay: string, pieces: string[]): boolean {
 // colon or semicolon; every piece must be copied exactly, in order, close together, inside ONE paragraph (or table
 // row) of one document. So a quote may leave out a sentence (models often do, without marking it) but cannot
 // combine text from different rows or paragraphs.
+//
+// Second try, for text pulled out of PDFs (Dec 2026, audit F6): words split across a line break ("require- ments")
+// are joined on both sides, and for reference books and standards stray spaces inside words ("PO 2", "Venoarterial
+// Extracorporeal") are ignored. A space between two digits is NEVER dropped, so "2 4" can't pass as "24".
+const dehyphen = (s: string) => s.replace(/(?<=[a-z])-(?=[a-z])/g, '')
+const despace = (s: string) => s.replace(/(?<!\d) | (?!\d)/g, '')
 export function locateQuote(quote: string, sources: CheckSource[]): string | null {
   const parts = norm(quote)
     .split(/\[?\.\.\.\]?|(?<=[.:;])\s+/)
@@ -93,7 +114,29 @@ export function locateQuote(quote: string, sources: CheckSource[]): string | nul
     const paragraphs = (s.content || '').split(/\n\s*\n/).map(norm)
     if (paragraphs.some(p => inOrderNearby(p, parts))) return s.name
   }
+  for (const s of sources) {
+    const loose = s.kind === 'textbook' || s.kind === 'standard' ? (t: string) => despace(dehyphen(t)) : dehyphen
+    const lp = parts.map(loose).filter(p => p.length >= 3)
+    if (lp.length === 0) continue
+    const paragraphs = (s.content || '').split(/\n\s*\n/).map(p => loose(norm(p)))
+    if (paragraphs.some(p => inOrderNearby(p, lp))) return s.name
+  }
   return null
+}
+
+// A textbook QUOTE is evidence for the check, not a place to reproduce the book. If one runs past two sentences or
+// 50 words, only the sentence(s) holding the answer's numbers are SHOWN (the check still reads the whole quote).
+export function trimTextbookQuote(text: string, answerNumbers: string[]): string {
+  const sentences = text.split(/(?<=[.!?])\s+/).filter(Boolean)
+  const wordCount = text.split(/\s+/).filter(Boolean).length
+  if (sentences.length <= TEXTBOOK_QUOTE_MAX_SENTENCES && wordCount <= TEXTBOOK_QUOTE_MAX_WORDS) return text
+  const want = new Set(answerNumbers)
+  let keep = sentences.filter(s => numberTokens(s).some(t => want.has(t))).slice(0, TEXTBOOK_QUOTE_MAX_SENTENCES)
+  if (keep.length === 0) keep = sentences.slice(0, 1)
+  let out = keep.join(' ... ')
+  const w = out.split(/\s+/)
+  if (w.length > TEXTBOOK_QUOTE_MAX_WORDS) out = w.slice(0, TEXTBOOK_QUOTE_MAX_WORDS).join(' ') + ' ...'
+  return out
 }
 
 // The part of the answer that claims to come from the knowledge base (before any general-practice supplement).
@@ -143,6 +186,11 @@ export function precheck(args: { body: string; quotes: string[]; question: strin
   const kbPart = knowledgeBasePart(body)
   const opening = body.slice(0, 300)
   const saysNoKB = /i don'?t have (an? )?(institutional|saved)|no (relevant )?(institutional|saved) (protocol|document|guidance)/i.test(opening)
+  // "I don't have an institutional protocol, but Hensley's says..." still gives numbers from a retrieved book, so
+  // a "no protocol" opening only skips the check when the answer names no reference book or standard (audit F6).
+  const refNames = sources.filter(s => s.kind === 'textbook' || s.kind === 'standard').map(s => s.name)
+  const citesReference = refNames.length > 0 && (quotes.length > 0 || sourcesCiteKnowledgeBase(body, refNames)
+    || refNames.some(n => { const b = baseName(n); return b.length > 2 && kbPart.toLowerCase().includes(b) }))
   // The answer claims knowledge-base material if it says so in a sentence, names a retrieved document anywhere
   // (in a sentence OR on the SOURCES line), or gives QUOTE lines (only asked for when numbers come from documents).
   // Before Dec 19 2026 only the in-sentence form counted, so answers citing the document only on SOURCES skipped
@@ -152,8 +200,8 @@ export function precheck(args: { body: string; quotes: string[]; question: strin
     || sourcesCiteKnowledgeBase(body, docNames)
     || quotes.length > 0
   const skip = new Set<string>([...numberTokens(question), ...docNames.flatMap(n => numberTokens(n))])
-  const nums = numberTokens(kbPart).filter(t => !skip.has(t))
-  const needed = sources.length > 0 && !saysNoKB && attributes && nums.length > 0
+  const nums = numberTokens(withoutCitationNumbers(kbPart)).filter(t => !skip.has(t))
+  const needed = sources.length > 0 && (!saysNoKB || citesReference) && attributes && nums.length > 0
   const problems: string[] = []
   if (!needed) return { needed, located, problems, kbPart }
 
@@ -218,17 +266,28 @@ export async function checkAnswer(args: {
 }): Promise<{ body: string; check: AnswerCheck }> {
   const { body, quotes } = splitQuotes(args.answerWithQuotes)
   const pre = precheck({ body, quotes, question: args.question, sources: args.sources, docNames: args.docNames })
-  const shown = pre.located.filter(q => q.doc)
-  if (!pre.needed) return { body, check: { status: 'not_needed', quotes: shown, problems: [] } }
-  if (pre.problems.length > 0) return { body, check: { status: 'blocked', quotes: shown, problems: pre.problems } }
+  const found = pre.located.filter(q => q.doc)
+  // What the user sees: textbook quotes cut to the sentence(s) with the answer's numbers (see trimTextbookQuote).
+  const textbookNames = new Set(args.sources.filter(s => s.kind === 'textbook').map(s => s.name))
+  const answerNums = numberTokens(withoutCitationNumbers(pre.kbPart))
+  const shown = found.map(q => (q.doc && textbookNames.has(q.doc) ? { ...q, text: trimTextbookQuote(q.text, answerNums) } : q))
+  // Copying check — logged for review, never blocks.
+  const textbooks = args.sources.filter(s => s.kind === 'textbook')
+  const run = textbooks.length > 0 ? longestCopiedRun(body, textbooks) : null
+  const textbookCopy = run && run.words > COPY_RUN_LIMIT ? run : undefined
+  const done = (c: AnswerCheck) => ({ body, check: textbookCopy ? { ...c, textbookCopy } : c })
 
-  const v = await verifyLabels(args.anthropic, args.question, pre.kbPart, shown)
-  if (!v) return { body, check: { status: 'unchecked', quotes: shown, problems: [] } }
+  if (!pre.needed) return done({ status: 'not_needed', quotes: shown, problems: [] })
+  if (pre.problems.length > 0) return done({ status: 'blocked', quotes: shown, problems: pre.problems })
+
+  // The label check reads the FULL quotes, not the trimmed ones shown to the user.
+  const v = await verifyLabels(args.anthropic, args.question, pre.kbPart, found)
+  if (!v) return done({ status: 'unchecked', quotes: shown, problems: [] })
   if (!v.pass) {
     const problems = v.problems.length > 0 ? v.problems : ['The quoted document text does not clearly tie these values to what you asked.']
-    return { body, check: { status: 'blocked', quotes: shown, problems } }
+    return done({ status: 'blocked', quotes: shown, problems })
   }
-  return { body, check: { status: 'verified', quotes: shown, problems: [] } }
+  return done({ status: 'verified', quotes: shown, problems: [] })
 }
 
 // What the user sees instead of a withheld answer.

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCaller, getGroupRole, serverDb as supabase, unauthorized, forbidden } from '../../lib/auth'
+import { referenceBook } from '../../lib/referenceLibrary'
 
 
 // GET /api/document?name=<source_file>&groupId=&userId= — reassemble a saved document's full text
@@ -35,6 +36,18 @@ export async function GET(req: NextRequest) {
     )
   )
   if (visible.length === 0) return NextResponse.json({ error: 'Not authorized to view this document' }, { status: 403 })
+
+  // Published textbooks (audit F6): COR may cite them and quote a sentence or two, but never hand out the book.
+  // Opening one shows its full reference instead of reassembling its text from the chunks.
+  if (visible.every((d: any) => d.category === 'Textbook')) {
+    const book = referenceBook(name)
+    const content = [
+      book ? book.citation : name,
+      '',
+      'This is a published textbook in the COR reference library. COR answers from it in its own words and cites it, so the full text is not shown here. Please refer to your own copy of the book for the full passage.',
+    ].join('\n')
+    return NextResponse.json({ name, content, fileUrl: null, category: 'Textbook', folder: null })
+  }
 
   const content = visible.map((d: any) => (d.content || '').trim()).filter(Boolean).join('\n\n')
   const fileUrl = visible.map((d: any) => d.file_path).find((u: any) => u) || null
