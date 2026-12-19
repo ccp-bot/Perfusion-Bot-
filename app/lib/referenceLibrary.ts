@@ -48,7 +48,7 @@ export const REFERENCE_BOOKS: ReferenceBook[] = [
   { source: 'David Taggart, Yasir Abu-Omar - Core Concepts in Cardiac Surgery-Oxford University Press (2018) (1).pdf', name: 'Core Concepts in Cardiac Surgery', kind: 'textbook', public: false,
     citation: 'Taggart D, Abu-Omar Y, eds. Core Concepts in Cardiac Surgery. Oxford University Press; 2018.' , aliases: ['core concepts in cardiac surgery', 'taggart'] },
   { source: 'Florian Falter, Albert C. Perrino, Jr., Robert A. Baker - Cardiopulmonary Bypass-Cambridge University Press (2022).pdf', name: 'Cardiopulmonary Bypass (Falter, Perrino and Baker), second edition', kind: 'textbook', public: false,
-    citation: 'Falter F, Perrino AC Jr, Baker RA, eds. Cardiopulmonary Bypass. 2nd ed. Cambridge University Press; 2022.' , aliases: ['falter', 'perrino'] },
+    citation: 'Falter F, Perrino AC Jr, Baker RA, eds. Cardiopulmonary Bypass. 2nd ed. Cambridge University Press; 2022.' , aliases: ['falter', 'perrino', '=Cardiopulmonary Bypass ('] },
   { source: 'Glenn P. Gravlee, Karsten Bartels, Andrew D. Shaw - Hensley’s Practical Approach to Cardiothoracic Anesthesia-LWW Wolters Kluwer (2018).pdf', name: "Hensley's Practical Approach to Cardiothoracic Anesthesia, sixth edition", kind: 'textbook', public: false,
     citation: "Gravlee GP, Bartels K, Shaw AD, eds. Hensley's Practical Approach to Cardiothoracic Anesthesia. 6th ed. Wolters Kluwer; 2018." , aliases: ['hensley'] },
   { source: 'Linda B. Mongero, James R. Beck - On Bypass_ Advanced Perfusion Techniques (Current Cardiac Surgery)-Humana Press (2008).pdf', name: 'On Bypass: Advanced Perfusion Techniques', kind: 'textbook', public: false,

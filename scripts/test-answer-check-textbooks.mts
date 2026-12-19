@@ -203,6 +203,11 @@ console.log('Concepts only')
   ok('warning bullets are recognised', isWarningBullet("- Falter's notes steep Trendelenburg is no longer recommended.") && !isWarningBullet("- Hensley's explains how air enters the circuit."))
   const AM = 'AmSECT Standards and Guidelines for Perfusion Practice', PEDS = 'AmSECT Standards and Guidelines for Pediatric and Congenital Perfusion Practice'
   ok('a pediatric AmSECT bullet is credited to the pediatric standard, not the adult one', bookOfBullet('- The AmSECT pediatric standards say monitoring may include anti-Xa.', [AM, PEDS]) === PEDS)
+  const FALTER_N = 'Cardiopulmonary Bypass (Falter, Perrino and Baker), second edition'
+  ok('the book named first gets the bullet', bookOfBullet("- Falter's warns that steep Trendelenburg is no longer recommended, unlike Hensley's.", [HENSLEY, FALTER_N]) === FALTER_N)
+  ok('"Cardiopulmonary Bypass (2nd ed.)" is Falter', bookOfBullet('- Cardiopulmonary Bypass (2nd ed.) explains air entry.', [HENSLEY, FALTER_N]) === FALTER_N)
+  ok('"different" is not a warning', !isWarningBullet("- Hensley's describes different cannula types."))
+  ok('a formula mentioned by name is not a value', !bulletHasValue('- ELSO describes the recirculation fraction formula for VV ECMO.'))
   ok('first JSON array is read even with text after it', JSON.stringify(firstJsonArray('Here: [{"n":1,"ok":true}] and [x]')) === '[{"n":1,"ok":true}]')
   ok('"one of the risks" and "second edition" are not values', !bulletHasValue("- Hensley's, second edition, says air entry is one of the risks."))
   ok('PaCO2 and a standard number are not values', !bulletHasValue('- The AmSECT Standard 8.1 asks for PaCO2 monitoring during CPB.'))

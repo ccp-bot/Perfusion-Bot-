@@ -50,7 +50,7 @@ SOURCES: <exact NAME of each reference you used, separated by " | ">`
 }
 
 // A bullet that states a value or a formula. Editions, standard numbers and chemical names (PaCO2) don't count.
-const FORMULA_WORDS = /(=|\u00d7|\bequals?\b|\bequal to\b|\bmultiplied by\b|\bdivided by\b|\btimes the\b|\bformula\b|\bcalculated (as|by|from)\b|\bratio of\b|\bper (kg|kilogram|m2|square))/i
+const FORMULA_WORDS = /(=|\u00d7|\bequals?\b|\bequal to\b|\bmultiplied by\b|\bdivided by\b|\btimes the\b|\bcalculated (as|by|from)\b|\bper (kg|kilogram|m2|square))/i
 // Numbers written as words that state a value: multipliers ("five times", "twice", "doubled"), fractions ("a fifth",
 // "half of"), ratios ("two-to-one"), percent, "-fold", hundreds. Plain counts ("two books", "four options",
 // "double-lumen") are not values (run 9: they removed good bullets).
@@ -151,15 +151,25 @@ export async function makeTextbookNotesDetailed(args: { anthropic: Anthropic; qu
 
 // A bullet that warns or says the books disagree. If such a bullet can't be shown, the section isn't shown either:
 // run 9 showed head-down advice alone after Falter's warning against steep Trendelenburg was removed.
-const WARNING = /\b(avoid|not recommended|no longer|contraindicat|warn|caution|danger|harm|worsen|exacerbat|disagree|differ|in contrast|however|should not|must not|never)/i
+const WARNING = /\b(avoid\w*|not recommended|no longer|contraindicat\w*|warn\w*|caution\w*|danger\w*|harm\w*|worsen\w*|exacerbat\w*|disagree\w*|differs|differ from|in contrast|should not|must not|never)\b/i
 export function isWarningBullet(line: string): boolean { return WARNING.test(line) }
 
 // Which retrieved book a bullet names. The adult AmSECT standard's short alias ("AmSECT") also appears in the pediatric
 // and MCS names, so the more specific names are tried first.
 export function bookOfBullet(line: string, names: string[]): string | null {
-  const ordered = [...names].sort((a, b) => Number(a === 'AmSECT Standards and Guidelines for Perfusion Practice') - Number(b === 'AmSECT Standards and Guidelines for Perfusion Practice'))
-  for (const n of ordered) if (namesReference(line, [n]) === n) return n
-  return null
+  // The book named FIRST in the bullet (run 10: a Falter bullet that also mentioned Hensley's was checked against
+  // Hensley's). Ties (the AmSECT names share words) go to the more specific standard.
+  const ADULT = 'AmSECT Standards and Guidelines for Perfusion Practice'
+  let best: { n: string; at: number } | null = null
+  for (const n of names) {
+    if (namesReference(line, [n]) !== n) continue
+    const book = referenceBook(n)
+    const lower = line.toLowerCase().replace(/[\u2018\u2019]/g, "'")
+    const spots = [lower.indexOf(n.toLowerCase()), ...(book?.aliases || []).map(a => (a.startsWith('=') ? line.indexOf(a.slice(1)) : lower.search(new RegExp(`\\b${a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`))))].filter(i => i >= 0)
+    const at = spots.length ? Math.min(...spots) : Number.MAX_SAFE_INTEGER
+    if (!best || at < best.at || (at === best.at && best.n === ADULT)) best = { n, at }
+  }
+  return best ? best.n : null
 }
 
 // Reads each bullet against the passages. Returns one verdict per bullet, or null if the call failed (= drop all).
@@ -182,7 +192,8 @@ For each bullet, first find the sentence(s) in the passage of the book the bulle
 2. It keeps the passage's strength of wording ("may" is not "should"; "should include" is not "primary"; a condition such as "poorly positioned cannula" is kept).
 3. If the passage is clearly about a specific setting (pediatric/neonatal/congenital, weaning, VA vs VV, ECMO vs CPB, a specific device) the bullet says so, unless the question is about that same setting.
 4. Nothing important is turned around (cause vs effect, order of events).
-Reply with a JSON array only, nothing after it: [{"n": 1, "ok": true or false, "evidence": "<the supporting sentence copied word for word from that book's passage, or empty>", "why": "<if false: at most 12 words>"}]`
+5. Every named drug, solution, device or technique in the bullet is named in that passage in connection with the point (a passage that starts mid-sentence and never names the solution does not support a claim about it).
+Reply with a JSON array only, nothing after it: [{"n": 1, "ok": true or false, "evidence": ["<each supporting sentence, copied word for word from that book's passage>"], "why": "<if false: at most 12 words>"}]`
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
       const res = await args.anthropic.messages.create({
@@ -191,7 +202,7 @@ Reply with a JSON array only, nothing after it: [{"n": 1, "ok": true or false, "
         messages: [{ role: 'user', content: prompt }],
       }, { timeout: 30_000, maxRetries: 0 })
       const text = res.content.flatMap(b => (b.type === 'text' ? [b.text] : [])).join('')
-      const arr = firstJsonArray(text) as { n: number; ok: boolean; evidence?: string; why?: string }[] | null
+      const arr = firstJsonArray(text) as { n: number; ok: boolean; evidence?: string | string[]; why?: string }[] | null
       if (!arr) { console.warn('[textbook notes] faithfulness reply unreadable', { attempt }); continue }
       return args.bullets.map((bullet, i) => {
         const v = arr.find(x => Number(x.n) === i + 1)
@@ -202,7 +213,13 @@ Reply with a JSON array only, nothing after it: [{"n": 1, "ok": true or false, "
         const book = bookOfBullet(bullet, names)
         if (!book) return { ok: false, why: 'names no retrieved book' }
         const own = args.refs.filter(d => d.source_file === book).map(d => ({ name: d.source_file, content: d.content, kind: referenceKindOf(d.category) || 'standard' as const }))
-        if (!v.evidence || !locateQuote(v.evidence, own)) return { ok: false, why: `supporting text not found in ${book}` }
+        // Each sentence of the evidence is looked up on its own (run 10: real sentences from different parts of a
+        // passage failed when looked up as one block). Every one must be in the named book.
+        const ev = Array.isArray(v.evidence) ? v.evidence.map(String) : String(v.evidence || '').split(/(?<=[.!?;])\s+|\s*(?:\.\.\.|\u2026)\s*/)
+        const pieces = ev.map(x => x.trim()).filter(x => x.split(/\s+/).length >= 3)
+        if (pieces.length === 0) return { ok: false, why: 'no supporting text given' }
+        const missing = pieces.filter(x => !locateQuote(x, own))
+        if (missing.length) return { ok: false, why: `supporting text not found in ${book}: "${missing[0].slice(0, 80)}"` }
         return { ok: true, why: '' }
       })
     } catch (e) {
