@@ -186,11 +186,20 @@ console.log('Textbook section')
   ok('no book name contains a digit', REFERENCE_BOOKS.every(b => !/\d/.test(b.name)))
 }
 
+console.log('Everyday words are not document names')
+{
+  const NO = 'UCD NO for the oxygenator guideline.pdf'
+  const r = precheck({ body: 'DO2 depends on flow and oxygen content.\n\nTo supplement (general practice):\n- Ensure adequate SaO2 from the oxygenator (target > 99%).\n\nSOURCES: General perfusion practice', quotes: [], question: 'How do you calculate DO2?', sources: [{ name: NO, kind: 'document', content: 'Nitric oxide is blended into the sweep gas.' }], docNames: [NO] })
+  ok('"from the oxygenator" does not make a general line a hospital claim', r.problems.length === 0, r)
+}
+
 console.log('Concepts only')
 {
   ok('a number is a value', bulletHasValue("- Matte's notes that the prime Hct should be in the mid 20s or 25%."))
   ok('a formula in words is a value', bulletHasValue("- On Bypass gives the prime Hct as the patient Hct times blood volume divided by the total volume."))
   ok('an edition is not a value', !bulletHasValue("- Hensley's (6th ed.) explains why air enters the arterial line and why the head-down position is used."))
+  ok('numbers in words are values', ['- ELSO notes flow is five times the sweep.', '- Falter says a fifth of patients.', '- a two-to-one ratio per the Red Book.', '- Hensley says the dose is doubled.'].every(bulletHasValue))
+  ok('"one of the risks" and "second edition" are not values', !bulletHasValue("- Hensley's, second edition, says air entry is one of the risks."))
   ok('PaCO2 and a standard number are not values', !bulletHasValue('- The AmSECT Standard 8.1 asks for PaCO2 monitoring during CPB.'))
   const raw = "- Hensley's (6th ed.) explains the mechanism.\n- Matte's gives SVC 16 Fr and IVC 20 Fr for this weight.\nQUOTE: SVC 16 Fr\n- Falter's lists the risks of\n  rapid rewarming.\nSOURCES: A | B"
   const k = keepConceptBullets(raw)

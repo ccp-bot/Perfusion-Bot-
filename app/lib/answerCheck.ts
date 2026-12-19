@@ -237,7 +237,8 @@ export function referenceClaims(body: string, refNames: string[]): { text: strin
 // next to a word that points at a document ("per", "according to", "guide", "protocol", ...).
 function unitNamesDoc(unit: string, docNames: string[]): boolean {
   const t = unit.toLowerCase()
-  const cue = /\b(per|according|from|in your|saved|guide|protocol|chart|document|manual|ifu|checklist|policy)\b/.test(t)
+  // "from" is not a cue (run 8: "SaO2 from the oxygenator" matched "UCD NO for the oxygenator guideline").
+  const cue = /\b(per|according|in your|saved|guide|protocol|chart|document|manual|ifu|checklist|policy)\b/.test(t)
   return docNames.some(n => {
     const b = baseName(n)
     if (b.length > 2 && t.includes(b)) return true

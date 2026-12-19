@@ -151,7 +151,8 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
   match_reference_library (supabase-match-reference-library.sql) searches them on their own; match_documents_scoped
   leaves them out. The passages NEVER go into COR's main answer: a separate call (in parallel) writes 1-4 cited bullets
   "From the textbooks" (CONCEPTS ONLY: own words, book + edition named, never page numbers; code removes any bullet
-  with a number or a formula, also in words). It still gets the reference check, a "Published references..." caveat
+  with a number or a formula, also in words; a second call removes any bullet its passage doesn't support, or that
+  copies over 10 words). It still gets the reference check, a "Published references..." caveat
   line, and a "Note: the textbooks differ..." line when a compare call finds a conflict; added before SOURCES only
   under a shown (not withheld) answer; otherwise dropped. /api/document shows a textbook's citation, never its text.
   System prompt: app/lib/chatPrompt.ts. Tests: npx tsx scripts/test-answer-check-textbooks.mts; before/after:
