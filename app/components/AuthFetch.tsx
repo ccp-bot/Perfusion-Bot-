@@ -46,6 +46,22 @@ function fakeChatFailure(mode: string, realFetch: () => Promise<Response>): Prom
   }
 }
 
+// When the server says "Please sign in again" (401) for a token we sent, ask Supabase whether the session still
+// exists. If it was ended elsewhere (e.g. Log out on another device or browser — Supabase's sign-out ends every
+// session of that account), sign this tab out too, so the page goes to the login screen instead of looking
+// signed in while every card says "Please sign in again". Network or server errors never sign anyone out.
+let checkingSession = false
+async function signOutIfSessionEnded() {
+  if (checkingSession) return
+  checkingSession = true
+  try {
+    const { error } = await withTimeout(supabase.auth.getUser(), TIMEOUTS.auth, 'Checking your sign-in')
+    const status = (error as { status?: number } | null)?.status
+    if (error && (status === 401 || status === 403)) await supabase.auth.signOut({ scope: 'local' })
+  } catch { /* couldn't check — leave the session alone */ }
+  finally { checkingSession = false }
+}
+
 if (typeof window !== 'undefined' && !window.__corAuthFetch) {
   window.__corAuthFetch = true
   const original = window.fetch.bind(window)
@@ -53,15 +69,19 @@ if (typeof window !== 'undefined' && !window.__corAuthFetch) {
     const path = ownApiPath(input)
     if (!path) return original(input, init)
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
+    let addedToken = false
     if (!headers.has('authorization')) {
       try {
         // refreshes an expired token; capped so a stalled refresh can't hold up the request
         const { data: { session } } = await withTimeout(supabase.auth.getSession(), TIMEOUTS.auth, 'Checking your sign-in')
-        if (session?.access_token) headers.set('Authorization', `Bearer ${session.access_token}`)
+        if (session?.access_token) { headers.set('Authorization', `Bearer ${session.access_token}`); addedToken = true }
       } catch { /* not signed in (or the check timed out) — send without a token; the route answers 401 */ }
     }
     const outer = init?.signal ?? (input instanceof Request ? input.signal : undefined)
-    const send = () => original(input, { ...init, headers, signal: timeoutSignal(apiTimeoutFor(path), outer) })
+    const send = () => original(input, { ...init, headers, signal: timeoutSignal(apiTimeoutFor(path), outer) }).then(res => {
+      if (res.status === 401 && addedToken) void signOutIfSessionEnded()
+      return res
+    })
     const test = path === '/api/chat' ? previewTest() : null
     return test ? fakeChatFailure(test, send) : send()
   }
