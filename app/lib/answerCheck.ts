@@ -105,6 +105,36 @@ function knowledgeBasePart(body: string): string {
 
 function baseName(n: string) { return n.toLowerCase().replace(/\.[a-z0-9]+$/i, '').trim() }
 
+// Words in a document name that say nothing about WHICH document it is.
+const GENERIC_NAME_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'from', 'pdf', 'docx', 'doc', 'txt', 'xlsx', 'copy', 'final', 'draft', 'new', 'old',
+  'rev', 'revision', 'version', 'edition', 'ifu', 'us', 'usa', 'document', 'documents', 'file', 'chart', 'charts',
+  'guide', 'guideline', 'guidelines', 'protocol', 'protocols', 'policy', 'policies', 'manual', 'instructions', 'use',
+  'help', 'general', 'perfusion', 'practice', 'adult', 'pediatric', 'peds', 'set', 'sets',
+])
+
+// The SOURCES line(s) of an answer, lower-cased. These are stripped from kbPart, so they are read separately.
+function sourcesLines(body: string): string {
+  return (body.match(/^\s*SOURCES?\s*:.*$/gim) || []).map(l => l.replace(/^\s*SOURCES?\s*:/i, '')).join(' | ').toLowerCase()
+}
+
+// Does the SOURCES line point at the knowledge base? True when it names a retrieved document (by its full name or
+// by a distinctive word from its file name, e.g. "Cannula Help" or "ELSO"), or names the institution's own material.
+// Anything other than a plain "General perfusion practice" that matches a retrieved document counts. A false match
+// only means the check runs when it didn't strictly have to, which is the safe direction.
+export function sourcesCiteKnowledgeBase(body: string, docNames: string[]): boolean {
+  const line = sourcesLines(body)
+  if (!line.trim()) return false
+  if (/\b(institution|institutional|your (hospital|team|department|group|protocol|chart|notes)|knowledge base|in-house|internal|taught rule)\b/.test(line)) return true
+  const lineWords = new Set(line.split(/[^a-z0-9]+/).filter(Boolean))
+  return docNames.some(n => {
+    const b = baseName(n)
+    if (b.length > 2 && line.includes(b)) return true
+    const words = b.split(/[^a-z0-9]+/).filter(w => w.length >= 3 && !/^\d+$/.test(w) && !GENERIC_NAME_WORDS.has(w))
+    return words.some(w => lineWords.has(w))
+  })
+}
+
 // Deterministic part of the check (no AI call). Exported so it can be tested on its own.
 export function precheck(args: { body: string; quotes: string[]; question: string; sources: CheckSource[]; docNames: string[] }):
   { needed: boolean; located: SourceQuote[]; problems: string[]; kbPart: string } {
@@ -113,8 +143,14 @@ export function precheck(args: { body: string; quotes: string[]; question: strin
   const kbPart = knowledgeBasePart(body)
   const opening = body.slice(0, 300)
   const saysNoKB = /i don'?t have (an? )?(institutional|saved)|no (relevant )?(institutional|saved) (protocol|document|guidance)/i.test(opening)
+  // The answer claims knowledge-base material if it says so in a sentence, names a retrieved document anywhere
+  // (in a sentence OR on the SOURCES line), or gives QUOTE lines (only asked for when numbers come from documents).
+  // Before Dec 19 2026 only the in-sentence form counted, so answers citing the document only on SOURCES skipped
+  // the check entirely (audit F1).
   const attributes = /\b(per the|from the|according to|knowledge base|the .{0,60} (document|chart|protocol|guide))\b/i.test(kbPart)
     || docNames.some(n => { const b = baseName(n); return b.length > 2 && kbPart.toLowerCase().includes(b) })
+    || sourcesCiteKnowledgeBase(body, docNames)
+    || quotes.length > 0
   const skip = new Set<string>([...numberTokens(question), ...docNames.flatMap(n => numberTokens(n))])
   const nums = numberTokens(kbPart).filter(t => !skip.has(t))
   const needed = sources.length > 0 && !saysNoKB && attributes && nums.length > 0
