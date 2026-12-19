@@ -132,8 +132,11 @@ export function locateQuote(quote: string, sources: CheckSource[]): string | nul
 // hernatrocit on CPR"). A quote like that is copied word for word, so it would pass; it must not count as evidence.
 // Flags tokens that mix letters and digits in ways real text doesn't (b1, 00d, Hct.,) or carry stray symbols.
 const OK_UNIT = /^\d+(?:\.\d+)?(?:st|nd|rd|th|fr|f|g|kg|mg|mcg|ml|l|dl|mm|cm|m|h|hr|hrs|min|s|sec|u|iu|mmhg|meq|mmol|x|c|°c|ga|lpm|kpa|%)$/i
-const OK_CHEM = /^(?:(?:[A-Z][a-z]?[\d\u2080-\u2089]*){2,}|[A-Z]{1,4}\d{1,2}|O2|q\d+h)$/ // MgSO4, PaCO2, SvO2, V1, O2, q4h (case-sensitive)
-const okMixed = (t: string) => OK_UNIT.test(t) || OK_CHEM.test(t)
+// A letters-and-digits piece is fine when it starts with a capital (DO2i, VCO2i, PaCO2, MgSO4, V1) or is a unit or
+// dose word (18Fr, 2nd, m2, q4h, x2). What's left — lower-case pieces like "b1", "00d" — is scan damage.
+const okMixed = (t: string) => t.split(/[/\-\u2013\u00b7]+/).filter(Boolean).every(p =>
+  !/[a-z]\d|\d[a-z]/i.test(p) || /^[A-Z]/.test(p) || OK_UNIT.test(p) || /^(?:c|d|m)?m[23\u00b2\u00b3]$/i.test(p) || /^q\d+h$/i.test(p) || /^x\d+$/i.test(p))
+
 export function looksGarbled(text: string): boolean {
   const tokens = (text || '').split(/\s+/).map(t => t.replace(/^[(\[{"'\u201C]+|[)\]}"'\u201D.,;:]+$/g, '')).filter(Boolean)
   if (tokens.length === 0) return false
@@ -304,7 +307,10 @@ export function precheck(args: { body: string; quotes: string[]; question: strin
   // A formula in an answer that leans on a book needs a quoted formula from that book, even with no digits in it
   // (Dec 19 runs: COR credited a garbled, wrong prime-blood formula to On Bypass and nothing checked it).
   const hasFormula = (t: string) => /[A-Za-z\u0394)\]_]\s*=\s*[\[(A-Za-z0-9]/.test(t)
-  const formulaClaims = citedBooks.length > 0 && hasFormula(refText) ? citedBooks.map(book => ({ book, text: refText })) : []
+  // A sentence that names a book and gives a formula needs a quoted formula from THAT book; any other formula in a
+  // book-citing answer needs a quoted formula from one of the cited books.
+  const namedFormulas = claims.filter(c => hasFormula(c.text))
+  const formulaClaims = citedBooks.length > 0 && hasFormula(refText) ? (namedFormulas.length ? namedFormulas : [{ book: '', text: refText }]) : []
   const referenceNeeded = refNums.length > 0 || formulaClaims.length > 0
 
   const needed = hospitalNeeded || referenceNeeded
@@ -328,8 +334,9 @@ export function precheck(args: { body: string; quotes: string[]; question: strin
     const missing = refNums.filter(t => !quoteNums.has(t))
     if (missing.length > 0 && good.length > 0) problems.push(`These numbers credited to ${books.join(', ')} are not in the quoted text: ${missing.join(', ')}.`)
   }
-  if (formulaClaims.length > 0 && !good.some(q => q.doc && refSet.has(q.doc) && /=/.test(q.text)) && !good.some(q => q.doc && !refSet.has(q.doc) && /=/.test(q.text))) {
-    problems.push(`COR gave a formula while citing ${citedBooks.join(', ')} without quoting the formula from the book.`)
+  for (const f of formulaClaims) {
+    const ok = f.book ? good.some(q => q.doc === f.book && /=/.test(q.text)) : good.some(q => q.doc && /=/.test(q.text))
+    if (!ok) problems.push(`COR gave a formula${f.book ? ` credited to ${f.book}` : ` while citing ${citedBooks.join(', ')}`} without quoting it from the book.`)
   }
   return { needed, located, problems, kbPart, referenceOnly: hospitalProblems === 0 && problems.length > 0 }
 }
@@ -361,12 +368,12 @@ Reply with JSON only, no other text: {"pass": true or false, "problems": ["short
   try {
     const res = await anthropic.messages.create({
       model: 'claude-sonnet-4-6',
-      max_tokens: 400,
+      max_tokens: 1000, // 400 cut long replies off before the closing brace (Dec 19 run 4: answers shown "unchecked")
       messages: [{ role: 'user', content: prompt }],
     }, { timeout: 30_000, maxRetries: 0 })
     const text = res.content.flatMap(b => (b.type === 'text' ? [b.text] : [])).join('')
     const json = text.match(/\{[\s\S]*\}/)
-    if (!json) return null
+    if (!json) { console.error('[answer check] verifier gave no JSON', { stop: res.stop_reason, text: text.slice(0, 300) }); return null }
     const parsed = JSON.parse(json[0])
     if (typeof parsed.pass !== 'boolean') return null
     const problems = Array.isArray(parsed.problems) ? (parsed.problems as unknown[]).map(p => String(p)).filter(Boolean).slice(0, 5) : []

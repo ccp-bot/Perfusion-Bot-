@@ -603,9 +603,10 @@ ${userNotesContext}`
     ...(userNotesContext ? [{ name: 'Your notes', content: userNotesContext }] : []),
   ]
   let { body, check } = await checkAnswer({ anthropic, answerWithQuotes: answer, question: message, sources: checkSources, docNames: usedDocs })
-  // Textbooks must never make COR worse (audit F6): if the answer that used the reference library is withheld,
+  // Textbooks must never make COR worse (audit F6): if the answer that used the reference library is withheld (or its
+  // label check couldn't run),
   // ask again WITHOUT it — exactly today's answer — and check that one instead. Costs a second call only then.
-  if (check.status === 'blocked' && referenceContext.length > 0) {
+  if ((check.status === 'blocked' || check.status === 'unchecked') && referenceContext.length > 0) {
     try {
       const again = await generate('')
       const raw = again.content.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('\n').replace(/\[(?:PROTOCOL|POLICY)_UPDATE:\s*.+?\]/g, '').trim()

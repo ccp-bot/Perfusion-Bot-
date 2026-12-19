@@ -131,12 +131,25 @@ const guide: CheckSource = { name: GUIDE, kind: 'document', content: 'Weight 9-1
 {
   const garbled = 'V b1 00d = volume of blood needed in prime Hct , = desir ed hernatrocit on CPR Hct., = patient hematocrit prior to CPB'
   ok('garbled scan detected', looksGarbled(garbled))
+  for (const q of ['DO2i = CI x CaO2 x 10', 'Maintain > 270 mL/min/m2', 'VCO2i < 60 mL/min/m2', 'DO2i/VCO2i Target ratio > 5.0', 'a DO2i/VCO2i less than 5.3 was a predictor of postoperative AKI'])
+    ok(`good Falter quote not garbled: "${q}"`, !looksGarbled(q))
+  ok('GDP terms are not garbled', !looksGarbled('DO2i > 270 mL/min/m2 and VCO2i < 60 mL/min/m2, DO2i/VCO2i ratio > 5'))
   ok('normal clinical text not garbled', !looksGarbled('Initial blood flow: 80-100 mL/kg/min or 3-5 L/min, sweep 25% of blood flow, 18Fr, 2nd ed., PaCO2 40, MgSO4 2 g, q4h'))
   const ONB = 'On Bypass: Advanced Perfusion Techniques'
   const onb: CheckSource = { name: ONB, kind: 'textbook', content: 'Chapter 2 / Pediatric Perfusion Techniques [HCld X(Vpl + Vel) ]- [HCl pl XV p , ] HCl blood ' + garbled }
   const body = `The On Bypass textbook also gives a blood-needed formula:\n\nV_blood = [Hct_desired x (Vpl + V_circuit)] - [Hct_patient x Vpl] / Hct_blood\n\nSOURCES: ${ONB}`
   const r = precheck({ body, quotes: [garbled.slice(0, 60)], question: 'neonatal prime', sources: [onb], docNames: [ONB] })
   ok('#13 run 3: garbled quote is not evidence; formula after a blank line is caught', r.needed && r.problems.length > 0 && r.referenceOnly, r)
+}
+
+{
+  // Run 4: a formula credited to On Bypass passed because Falter's quoted formula satisfied "any book formula".
+  const ONB = 'On Bypass: Advanced Perfusion Techniques'
+  const onb: CheckSource = { name: ONB, kind: 'textbook', content: 'The optimal hematocrit will vary from case to case.' }
+  const fal: CheckSource = { name: FALTER, kind: 'textbook', content: 'Hct post-dilution = (TBV x predilution Hct) / (TBV + PV + CV)' }
+  const body = `From On Bypass, the blood needed: Hct_blood x V_blood = [Hct_desired x (V_prime + V_circuit)] - [Hct_patient x V_patient]\n\nSOURCES: ${ONB} | ${FALTER}`
+  const r = precheck({ body, quotes: ['Hct post-dilution = (TBV x predilution Hct) / (TBV + PV + CV)'], question: 'neonatal prime', sources: [onb, fal], docNames: [ONB, FALTER] })
+  ok('run 4: a formula credited to one book needs THAT book\'s formula quoted', r.problems.some(p => p.includes('credited to On Bypass')), r.problems)
 }
 
 console.log('Showing textbook quotes')

@@ -138,7 +138,7 @@ Apply these SILENTLY and naturally — just give the corrected answer as if it w
 // AFTER exactly as the chat runs it: with the reference library; if that answer is withheld, ask again without it.
 async function answerAfter(question: string, docs: any[], refs: ReferenceDoc[], rules: string[]) {
   const first = await answer(question, docs, refs, rules, checkAnswer)
-  if (first.check.status !== 'blocked' || refs.length === 0) return first
+  if ((first.check.status !== 'blocked' && first.check.status !== 'unchecked') || refs.length === 0) return first
   const second = await answer(question, docs, [], rules, checkAnswer)
   return { ...second, fellBack: true, firstProblems: first.check.problems, firstBody: first.body }
 }

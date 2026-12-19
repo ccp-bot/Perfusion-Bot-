@@ -23,7 +23,7 @@ export type ReferenceBook = {
   kind: ReferenceKind
   citation: string   // full reference, research-paper style
   public: boolean    // free to read online (standards) vs a purchased book
-  aliases: string[]  // lower-case words that mean an answer sentence names this book (see namesReference)
+  aliases: string[]  // lower-case words that mean an answer sentence names this book; '=Text' = case-sensitive (see namesReference)
 }
 
 export const REFERENCE_BOOKS: ReferenceBook[] = [
@@ -51,7 +51,7 @@ export const REFERENCE_BOOKS: ReferenceBook[] = [
   { source: 'Glenn P. Gravlee, Karsten Bartels, Andrew D. Shaw - Hensley’s Practical Approach to Cardiothoracic Anesthesia-LWW Wolters Kluwer (2018).pdf', name: "Hensley's Practical Approach to Cardiothoracic Anesthesia, sixth edition", kind: 'textbook', public: false,
     citation: "Gravlee GP, Bartels K, Shaw AD, eds. Hensley's Practical Approach to Cardiothoracic Anesthesia. 6th ed. Wolters Kluwer; 2018." , aliases: ['hensley'] },
   { source: 'Linda B. Mongero, James R. Beck - On Bypass_ Advanced Perfusion Techniques (Current Cardiac Surgery)-Humana Press (2008).pdf', name: 'On Bypass: Advanced Perfusion Techniques', kind: 'textbook', public: false,
-    citation: 'Mongero LB, Beck JR, eds. On Bypass: Advanced Perfusion Techniques. Humana Press; 2008.' , aliases: ['on bypass:', 'on bypass (', 'advanced perfusion techniques', 'mongero'] },
+    citation: 'Mongero LB, Beck JR, eds. On Bypass: Advanced Perfusion Techniques. Humana Press; 2008.' , aliases: ['=On Bypass', 'advanced perfusion techniques', 'mongero'] },
   { source: "Mulroney, Susan E._Myers, Adam K._Netter, Frank Henry - Netter's essential physiology-Elsevier (2016).pdf", name: "Netter's Essential Physiology, second edition", kind: 'textbook', public: false,
     citation: "Mulroney SE, Myers AK. Netter's Essential Physiology. 2nd ed. Elsevier; 2016." , aliases: ['netter'] },
   { source: 'Terence Gourlay, Serdar Gunaydin - Minimized cardiopulmonary bypass techniques and technologies.pdf', name: 'Minimized Cardiopulmonary Bypass Techniques and Technologies', kind: 'textbook', public: false,
@@ -71,7 +71,8 @@ export function namesReference(sentence: string, names: string[]): string | null
   for (const n of names) {
     const book = BY_NAME.get(n)
     if (t.includes(n.toLowerCase())) return n
-    if (book && book.aliases.some(a => (/^[a-z]+$/.test(a) ? new RegExp(`\\b${a}\\b`).test(t) : t.includes(a)))) return n
+    // "=Title" aliases match case-sensitively on the original text ("On Bypass" the book, not "on bypass" the state).
+    if (book && book.aliases.some(a => (a.startsWith('=') ? sentence.includes(a.slice(1)) : /^[a-z]+$/.test(a) ? new RegExp(`\\b${a}\\b`).test(t) : t.includes(a)))) return n
   }
   return null
 }
