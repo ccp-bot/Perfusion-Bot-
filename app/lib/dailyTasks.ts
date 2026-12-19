@@ -7,6 +7,7 @@
 // All "dates" here are plain 'YYYY-MM-DD' strings in the DEPARTMENT's timezone (Vercel runs in UTC,
 // so "today" must be worked out in Pacific time, not server time).
 
+import { supabaseFetch } from './timeouts'
 import { createClient } from '@supabase/supabase-js'
 
 export const DEPT_TZ = process.env.DEPT_TIMEZONE || 'America/Los_Angeles'
@@ -20,7 +21,7 @@ export const hasServiceKey = !!process.env.SUPABASE_SERVICE_ROLE_KEY
 export const tasksDb = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-  { auth: { autoRefreshToken: false, persistSession: false } }
+  { auth: { autoRefreshToken: false, persistSession: false }, global: { fetch: supabaseFetch() } }
 )
 
 // ── Types ──────────────────────────────────────────────────────

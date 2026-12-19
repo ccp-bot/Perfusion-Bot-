@@ -8,7 +8,7 @@ import { notifyGroup } from '../../lib/notify'
 // (app/lib/auth.ts), never from the userId / userEmail / userRole fields of the form.
 const supabase = serverDb
 const admin = serverDb
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! })
+const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY!, timeout: 60_000, maxRetries: 1 })
 
 // If a .txt looks like a WhatsApp "Export chat" file, reformat it into clean "date — Name: message"
 // lines (joining multi-line messages, dropping media/system noise) so COR can reason over it.

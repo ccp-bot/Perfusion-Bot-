@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { supabaseFetch } from '../../../lib/timeouts'
 import { createClient } from '@supabase/supabase-js'
 
 const SUPER_OWNER = 'cliftonmarschel@gmail.com'
@@ -7,7 +8,7 @@ const SUPER_OWNER = 'cliftonmarschel@gmail.com'
 const admin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-  { auth: { autoRefreshToken: false, persistSession: false } }
+  { auth: { autoRefreshToken: false, persistSession: false }, global: { fetch: supabaseFetch() } }
 )
 
 // GET /api/admin/users — list all users with name, tier, and signup date

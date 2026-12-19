@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import Anthropic from '@anthropic-ai/sdk'
 import { getCaller, serverDb as supabase } from '../../lib/auth'
 
-const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY! })
+const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY!, timeout: 100_000, maxRetries: 1 })
 
 // POST /api/whatsapp-times — pull IN/OUT times out of the owner's WhatsApp chat into structured rows.
 export async function POST(req: NextRequest) {

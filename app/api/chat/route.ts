@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import OpenAI from 'openai'
+import { TIMEOUTS } from '../../lib/timeouts'
 import Anthropic from '@anthropic-ai/sdk'
 import { handleTaskMessage } from '../../lib/taskAssistant'
 import { isTodayListRequest } from '../../lib/todoIntent'
@@ -14,7 +15,7 @@ const admin = serverDb
 // Free (Tier 1) users get this many questions per day. Hospital users + owner are unlimited.
 const FREE_DAILY_LIMIT = 10
 
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! })
+const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY!, timeout: TIMEOUTS.embedding, maxRetries: 1 })
 // A stuck AI call must not hang the chat until Vercel kills it at 300 s (the phone then shows an error) —
 // give up after 100 s, retry once.
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY!, timeout: 100_000, maxRetries: 1 })

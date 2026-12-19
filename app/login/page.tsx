@@ -2,6 +2,17 @@
 
 import { useState } from 'react'
 import { supabase } from '../lib/supabase'
+import { withTimeout, isTimeoutError, TIMEOUTS } from '../lib/timeouts'
+
+// Sign-in steps get a time limit so a stalled Supabase never leaves the button on "Please wait..." forever.
+const LOGIN_LIMIT = TIMEOUTS.auth + 5_000
+
+function authErrorText(e: unknown): string {
+  if (isTimeoutError(e)) return `Sign-in took longer than ${Math.round(LOGIN_LIMIT / 1000)} seconds, so COR stopped waiting. The server may be busy or your connection dropped. Please try again.`
+  const msg = String((e as { message?: string } | null)?.message || '')
+  if (/failed to fetch|network|load failed/i.test(msg)) return 'COR couldn\'t reach the sign-in server. Check your Wi-Fi or signal and try again.'
+  return msg || 'Something went wrong signing in. Please try again.'
+}
 
 export default function LoginPage() {
   const [email, setEmail] = useState('')
@@ -19,14 +30,13 @@ export default function LoginPage() {
     }
     setResetLoading(true)
     setError('')
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/reset-password`,
-    })
-    if (error) {
-      setError(error.message)
-    } else {
-      setResetSent(true)
-    }
+    try {
+      const { error } = await withTimeout(supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: `${window.location.origin}/reset-password`,
+      }), LOGIN_LIMIT, 'Sending the reset email')
+      if (error) setError(authErrorText(error))
+      else setResetSent(true)
+    } catch (e) { setError(authErrorText(e)) }
     setResetLoading(false)
   }
 
@@ -34,15 +44,17 @@ export default function LoginPage() {
     setLoading(true)
     setError('')
 
-    const { error } = isSignUp
-      ? await supabase.auth.signUp({ email, password })
-      : await supabase.auth.signInWithPassword({ email, password })
-
-    if (error) {
-      setError(error.message)
-    } else {
-      window.location.href = '/'
-    }
+    try {
+      const { error } = await withTimeout(
+        isSignUp ? supabase.auth.signUp({ email, password }) : supabase.auth.signInWithPassword({ email, password }),
+        LOGIN_LIMIT, 'Signing in')
+      if (error) {
+        setError(authErrorText(error))
+      } else {
+        window.location.href = '/'
+        return
+      }
+    } catch (e) { setError(authErrorText(e)) }
     setLoading(false)
   }
 

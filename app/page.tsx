@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { supabase } from './lib/supabase'
 import CorThinking from './CorThinking'
+import CorOops, { describeFailure, type Failure } from './components/CorOops'
 import TaskChecklist from './components/TaskChecklist'
 import NeonIcon, { NeonGlyph, LockBadge, NeonName } from './components/NeonIcon'
 import HomeDashboard from './components/HomeDashboard'
@@ -134,8 +135,11 @@ const COR_PLACEHOLDERS = [
   "Ask away — we've got the flow",
 ]
 
+// Shown (and saved to History) when /api/chat brings back no answer; the error card adds what went wrong.
+const CHAT_FAILED = "COR couldn't finish that answer just now. Please send your question again."
+
 export default function Home() {
-  const [messages, setMessages] = useState<{role: string, content: string, image?: string}[]>([])
+  const [messages, setMessages] = useState<{role: string, content: string, image?: string, error?: Failure}[]>([])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [placeholderIndex, setPlaceholderIndex] = useState(0)
@@ -525,6 +529,15 @@ export default function Home() {
       } catch { /* notification not available */ }
     }
   }
+
+  // "Try again" on COR's error card (retryAnswer, near sendMessage): once React has the restored question and
+  // the trimmed conversation, send it again. Hooks must stay above the early return below.
+  const retryRef = useRef(false)
+  useEffect(() => {
+    if (!retryRef.current) return
+    retryRef.current = false
+    sendMessage()
+  }, [input, messages])
 
   if (authLoading) return null
 
@@ -1983,6 +1996,20 @@ export default function Home() {
     reader.readAsDataURL(file)
   }
 
+  // "Try again" on COR's error card: put the question back and send it again (the retryRef effect near the top
+  // fires once React has the restored input + trimmed conversation, so sendMessage sees them).
+  function retryAnswer(errorIndex: number) {
+    if (loading) return
+    let q = errorIndex - 1
+    while (q >= 0 && messages[q].role !== 'user') q--
+    if (q < 0) return
+    const question: any = messages[q]
+    setMessages(messages.slice(0, q)) // drop the question + error; sendMessage adds the question back
+    setAttachedImage(question.image || null)
+    setInput(question.content || '')
+    retryRef.current = true
+  }
+
   async function sendMessage() {
     if (!input.trim() && !attachedImage) return
     setView('chat')
@@ -2007,17 +2034,19 @@ export default function Home() {
       const updated = [...messages, { role: 'user', content: userMessage }]
       setMessages(updated)
       setLoading(true)
+      const startedAt = Date.now()
       try {
         const res = await fetch('/api/chat', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ message: userMessage, messages, userId: user?.id, groupId: userGroupId, userEmail: user?.email, whatsappMode: true })
         })
-        const data = await res.json()
-        const final = [...updated, { role: 'assistant', content: data.answer || "COR couldn't finish that answer just now. Please send your question again." }]
+        const data = await res.json().catch(() => ({}))
+        // No answer → COR's error card (what failed + Try again), same fallback text kept for History
+        const final = [...updated, data.answer ? { role: 'assistant', content: data.answer } : { role: 'assistant', content: CHAT_FAILED, error: describeFailure(res, startedAt) }]
         setMessages(final)
         await autoSaveHistory(final)
-      } catch {
-        setMessages(prev => [...prev, { role: 'assistant', content: "COR couldn't finish that answer just now. Please send your question again." }])
+      } catch (e) {
+        setMessages(prev => [...prev, { role: 'assistant', content: CHAT_FAILED, error: describeFailure(e, startedAt) }])
       }
       setLoading(false)
       return
@@ -2195,6 +2224,7 @@ export default function Home() {
     const updatedMessages = [...messages, newUserMsg]
     setMessages(updatedMessages)
     setLoading(true)
+    const startedAt = Date.now()
 
     try {
       const res = await fetch('/api/chat', {
@@ -2202,7 +2232,8 @@ export default function Home() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: userMessage, messages: messages, userId: user?.id, image: imageToSend, groupId: userGroupId, userEmail: user?.email })
       })
-      const data = await res.json()
+      // A server error page (e.g. Vercel's 504) isn't JSON: treat it as "no answer" so the error card says why
+      const data = await res.json().catch(() => ({}))
 
       let finalMessages: any[]
       if (data.savePreview) {
@@ -2214,9 +2245,11 @@ export default function Home() {
       } else {
         // taskCard = today's checklist → rendered as the tap-to-check card (app/components/TaskChecklist.tsx)
         // An empty reply (server error page, cut-off answer) shows a clear "try again" instead of a blank bubble
-        const answerText = data.answer || (data.taskCard ? '' : "COR couldn't finish that answer just now. Please send your question again.")
+        const answerText = data.answer || (data.taskCard ? '' : CHAT_FAILED)
+        // No answer and no checklist → COR's error card says what failed (status / time limit) with Try again
+        const failure: Failure | null = !data.answer && !data.taskCard ? describeFailure(res, startedAt) : null
         // quotes/check = the answer check (app/lib/answerCheck.ts): the exact document lines behind any numbers
-        const assistantMsg = { role: 'assistant', content: answerText, docs: data.usedDocs || [], quotes: data.sourceQuotes || [], check: data.answerCheck || null, ...(data.taskCard ? { taskCard: data.taskCard } : {}) }
+        const assistantMsg = { role: 'assistant', content: answerText, docs: data.usedDocs || [], quotes: data.sourceQuotes || [], check: data.answerCheck || null, ...(data.taskCard ? { taskCard: data.taskCard } : {}), ...(failure ? { error: failure } : {}) }
         finalMessages = [...updatedMessages, assistantMsg]
         setMessages(finalMessages)
       }
@@ -2225,12 +2258,13 @@ export default function Home() {
       await autoSaveHistory(finalMessages)
       notifyCORDone(data.answer || data.summary)
 
-    } catch {
-      const errorMsg = { role: 'assistant', content: "COR couldn't finish that answer just now. Please send your question again." }
+    } catch (e) {
+      // Time limit hit, connection lost, or the server broke: the error card says which, with Try again
+      const errorMsg = { role: 'assistant', content: CHAT_FAILED, error: describeFailure(e, startedAt) }
       const finalMessages = [...updatedMessages, errorMsg]
       setMessages(finalMessages)
       await autoSaveHistory(finalMessages)
-      notifyCORDone("COR couldn't finish that answer just now. Please send your question again.")
+      notifyCORDone(CHAT_FAILED)
     }
 
     setLoading(false)
@@ -4169,10 +4203,14 @@ export default function Home() {
           )}
           {messages.map((m, i) => (
             <div key={i} className="msg-bubble" style={{ display: 'flex', justifyContent: m.role === 'user' ? 'flex-end' : 'flex-start', marginBottom: '0.75rem' }}>
-              {m.role === 'assistant' && <img src="/cor-avatar.png" alt="COR" style={{ width: '44px', height: '44px', objectFit: 'contain', marginRight: '8px', flexShrink: 0, marginTop: '2px' }} />}
+              {m.role === 'assistant' && !(m as any).error && <img src="/cor-avatar.png" alt="COR" style={{ width: '44px', height: '44px', objectFit: 'contain', marginRight: '8px', flexShrink: 0, marginTop: '2px' }} />}
               <div className="msg-max-width" style={{ maxWidth: '68%', padding: '0.7rem 1rem', borderRadius: m.role === 'user' ? '18px 18px 4px 18px' : '18px 18px 18px 4px', background: m.role === 'user' ? '#e63946' : 'rgba(255,255,255,0.05)', border: m.role === 'user' ? 'none' : '1px solid rgba(255,255,255,0.08)', color: '#e2e8f0', fontSize: '0.88rem', lineHeight: '1.65', whiteSpace: 'pre-wrap' }}>
                 {m.image && <img src={m.image} alt="attachment" style={{ maxWidth: '100%', borderRadius: '8px', marginBottom: '0.5rem', display: 'block' }} />}
                 {m.role === 'assistant' ? (() => {
+                  // Failed answer → COR's error card: what went wrong + Try again (app/components/CorOops.tsx)
+                  if ((m as any).error) {
+                    return <CorOops failure={(m as any).error} onRetry={i === messages.length - 1 ? () => retryAnswer(i) : undefined} retryDisabled={loading} />
+                  }
                   // Daily checklist → tap-to-check card (also for checklist replies reopened from History)
                   if ((m as any).taskCard || ((m.content || '').includes('\u2063') && /today's checklist/.test(m.content || ''))) {
                     return <TaskChecklist groupId={(m as any).taskCard?.groupId || userGroupId} userId={user?.id} userEmail={user?.email} userName={displayName} initial={(m as any).taskCard || null} />
