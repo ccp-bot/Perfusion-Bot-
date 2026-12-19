@@ -141,8 +141,11 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
   quotes under the answer. Verifier error → answer shown with "Not double-checked".
 - Chat reliability: Anthropic client timeout 100 s + 1 retry (Vercel kills functions at 300 s); a failed or empty
   answer returns "COR couldn't finish that answer just now. Please send your question again." (never a blank bubble
-  or "No response"). Retrieval asks match_documents for 60 matches and the keyword pass for 100 rows, because both
-  search EVERY hospital's documents and are filtered to this group afterwards; failures log [retrieval].
+  or "No response"). Semantic retrieval calls match_documents_scoped (supabase-match-documents-scoped.sql): the
+  inGroup + team-chat rules run inside SQL and only visible rows are scored — exact search, never an approximate
+  (ivfflat/HNSW) index. If that function is missing it falls back to match_documents (60 matches across EVERY
+  hospital, filtered in JS — heavy on Disk IO). The keyword pass still reads 100 rows across hospitals and filters
+  afterwards; failures log [retrieval].
 
 ## Environment Variables (in .env.local and Vercel)
 - NEXT_PUBLIC_SUPABASE_URL=https://sqnosvhrvctucmvrogev.supabase.co
