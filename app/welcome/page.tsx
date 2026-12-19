@@ -94,7 +94,7 @@ export default function Welcome() {
 
       <div className="lp-wrap">
         <nav className="lp-nav">
-          <div className="lp-brand"><img src="/RotatingHeart.gif" alt="COR" /><b>COR</b></div>
+          <div className="lp-brand"><img src="/RotatingHeart.webp" alt="COR" /><b>COR</b></div>
           <a className="lp-signin" href="/">Sign in</a>
         </nav>
 
@@ -110,7 +110,7 @@ export default function Welcome() {
                 : <button className="btn btn-ghost" onClick={scrollToContact}>&#63743; Get the iOS app</button>}
             </div>
           </div>
-          <div className="lp-hero-art"><img src="/CORx3Dance.gif" alt="COR robots" /></div>
+          <div className="lp-hero-art"><img src="/CORx3Dance.webp" alt="COR robots" /></div>
         </header>
       </div>
 

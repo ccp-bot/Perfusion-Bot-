@@ -3,6 +3,9 @@
 What shipped, newest first. The weekly brief adds a section each week from the commits on `main`.
 
 ## Week of Dec 14, 2026
+- New look: neon icons (COR red when selected), menu grouped as Home / Ask / Log / Team / Library, phone tab bar,
+  Home dashboard (today's checklist, pinned answers, quick launch), one-pill input bar with Teach COR in the + menu,
+  free users see Team/Library/Charting locked with "Bring COR to your hospital"; robots now smooth-edged WebP
 - Security: owner/admin API routes (uploads, Global Library, taught rules, reports, groups, checklists, chat, daily
   tasks) now verify the signed-in session on the server instead of trusting an email or role sent by the app
 - Security: every remaining route (history, logbook, notes, cases, profile, schedule, inventory, exports…) checks the

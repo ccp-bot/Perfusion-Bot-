@@ -73,7 +73,7 @@ export default function LoginPage() {
         {/* COR waving */}
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', overflow: 'visible' }}>
             <img
-              src="/LittleCorWave.gif"
+              src="/LittleCorWave.webp"
               alt="COR waving"
               className="login-cor"
               style={{ width: '100%', maxWidth: '450px', animation: 'none', filter: 'drop-shadow(0 20px 40px rgba(0, 0, 0, 0.15))' }}
