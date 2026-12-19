@@ -27,6 +27,7 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
 ## Project Structure
 - app/page.tsx — main chat UI (sidebar, chat, panels, input)
 - app/login/page.tsx — login page with COR waving animation
+- app/welcome/page.tsx, app/trust/page.tsx — public pages: welcome + live demo, trust page for chiefs
 - app/api/chat/route.ts — RAG pipeline (embed question → search Supabase → Claude)
 - app/api/logbook/route.ts — logbook/knowledge base CRUD
 - app/api/history/route.ts — conversation history CRUD
@@ -60,8 +61,17 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
 ## UI Design
 - Color scheme: dark navy #080b12, sidebar #0d1117, red accent #e63946
 - Font: SF Pro Display / system-ui
-- Left sidebar (200px): COR branding + rotating heart GIF, 5 category icons
-- Slide-out panel (300px): opens when sidebar icon clicked
+- Computer: slim bar (84px): rotating heart + COR, 5 section icons (Home, Ask, Log, Team, Library; free users have no
+  Home), avatar at the bottom. A section icon opens a small menu of its pages next to it (railMenu); Home goes straight.
+- Phone: bottom tab bar; every tab with pages (Ask = Chat/History, Log, Team, Library) opens a sheet (tabSheet).
+- Profile menu (profileOpen), from the avatar (computer: bottom of the bar; phone: top left): name/email/role (or "Free"),
+  free users' "Bring COR to your hospital" card, Hospital (+ Switch if 2+), Manage this hospital (owners/admins:
+  Control Center, Admin, Templates), COR business (platform owner: Users, Reports, COR Brain, Global Library),
+  About COR (See COR in action [free], Why teams trust COR, Send COR to my chief / Share COR), Privacy, Terms, Log out,
+  Delete account. Nothing from the old 200px sidebar was dropped (map: claude.ai doc "COR sidebar plan").
+- Slide-out panel (300px): opens next to the bar when a page is picked
+- Public business pages: /welcome (live demo with real checked IFU answers; quotes must stay word for word) and
+  /trust (for chiefs; every claim must match the app). "Send to my chief" emails link to /trust.
 - Input bar: + button, text input with mic inside, round send button
 
 ## COR Robot Characters & Assets

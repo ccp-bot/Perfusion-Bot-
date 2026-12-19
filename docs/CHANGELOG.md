@@ -3,6 +3,9 @@
 What shipped, newest first. The weekly brief adds a section each week from the commits on `main`.
 
 ## Week of Dec 14, 2026
+- Slim sidebar on computer (5 icons with pop-out page menus) and a profile menu from your avatar (hospital, management,
+  COR business, log out); phone Ask tab gets Chat/History; free users get "Bring COR to your hospital" in the menu
+- Welcome page redone with a live demo of checked IFU answers; new /trust page for chiefs
 - Reference library (audit F6): answers can end with a short, checked "From the textbooks" section citing
   Hensley's, the ELSO Red Book, Falter's CPB, On Bypass, Matte and others (concepts in own words, no numbers, book + edition), and AmSECT
   standards; the main answer from hospital documents is unchanged
