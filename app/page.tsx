@@ -2646,9 +2646,9 @@ export default function Home() {
           {userGroupName && (
             allGroups.length > 1 ? (
               <div style={{ position: 'relative', marginBottom: '0.3rem' }}>
-                <button onClick={() => setHospitalSwitcherOpen(o => !o)} title="Switch hospital" style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.3rem', background: 'rgba(230,57,70,0.08)', border: '1px solid rgba(230,57,70,0.25)', borderRadius: '8px', padding: '0.4rem 0.55rem', cursor: 'pointer' }}>
-                  <span style={{ fontSize: '0.6rem', color: '#e63946', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.08em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{userGroupName}</span>
-                  <span style={{ fontSize: '0.55rem', color: '#e63946', flexShrink: 0, transform: hospitalSwitcherOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }}>&#9662;</span>
+                <button onClick={() => setHospitalSwitcherOpen(o => !o)} title="Switch hospital" style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.3rem', background: 'transparent', border: '1px solid transparent', borderRadius: '8px', padding: '0.35rem 0.3rem', cursor: 'pointer' }}>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0, fontSize: '0.8rem', color: '#94a3b8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}><span style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#22c55e', boxShadow: '0 0 6px rgba(34,197,94,0.8)', flexShrink: 0 }} />{userGroupName}</span>
+                  <span style={{ fontSize: '0.6rem', color: '#64748b', flexShrink: 0, transform: hospitalSwitcherOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }}>&#9662;</span>
                 </button>
                 {hospitalSwitcherOpen && (
                   <>
@@ -2666,7 +2666,8 @@ export default function Home() {
                 )}
               </div>
             ) : (
-              <div style={{ fontSize: '0.6rem', color: '#e63946', marginBottom: '0.3rem', fontWeight: '600', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.8rem', color: '#94a3b8', marginBottom: '0.4rem', padding: '0.35rem 0.3rem' }}>
+                <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#22c55e', boxShadow: '0 0 6px rgba(34,197,94,0.8)', flexShrink: 0 }} />
                 {userGroupName}
               </div>
             )
@@ -4103,17 +4104,20 @@ export default function Home() {
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', position: 'relative' }}>
         {/* PHONE: account / settings (the full sidebar drawer: hospital switcher, management, log out) */}
         <button className="mobile-hamburger" onClick={() => setSidebarOpen(!sidebarOpen)} style={{ display: 'none', position: 'absolute', top: 'calc(0.6rem + env(safe-area-inset-top))', left: '0.9rem', zIndex: 50, width: '42px', height: '42px', borderRadius: '50%', background: '#0a121d', border: '1px solid rgba(94,234,255,0.4)', boxShadow: '0 2px 10px rgba(0,0,0,0.4)', cursor: 'pointer', alignItems: 'center', justifyContent: 'center', color: '#5eeaff', fontSize: '0.95rem', fontWeight: 700 }} aria-label="Account and settings">{((displayName || user?.email || '?').trim()[0] || '?').toUpperCase()}</button>
-        {userGroupName && (
-          <button className="mobile-org" onClick={() => setSidebarOpen(true)} aria-label="Your hospital" style={{ display: 'none', position: 'absolute', top: 'calc(0.6rem + 21px + env(safe-area-inset-top))', transform: 'translateY(-50%)', left: 'calc(0.9rem + 52px)', zIndex: 50, maxWidth: '42vw', background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', textAlign: 'left', fontSize: '0.72rem', fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', color: '#e63946', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{userGroupName}</button>
-        )}
 
         {/* NEW CHAT — start a fresh conversation (only when a chat is in progress) */}
-        {messages.length > 0 && (
-          <button onClick={startNewChat} title="Start a new chat" style={{ position: 'absolute', top: 'calc(0.6rem + env(safe-area-inset-top))', right: '0.9rem', zIndex: 50, padding: '0.4rem 0.8rem', borderRadius: '10px', background: '#161b24', border: '1px solid rgba(255,255,255,0.14)', boxShadow: '0 2px 10px rgba(0,0,0,0.4)', cursor: 'pointer', color: '#cbd5e1', fontSize: '0.78rem', fontWeight: 500, display: 'flex', alignItems: 'center', gap: '0.3rem' }}>+ New chat</button>
-        )}
-        {user?.email === SUPER_OWNER_EMAIL && userGroupId && (
-          <button onClick={() => { setWhatsappMode(m => !m); setMessages([]); setActivePanel(null); setSidebarOpen(false) }} title="Talk only about your WhatsApp group chat (private to you)" style={{ position: 'absolute', top: 'calc(0.6rem + env(safe-area-inset-top))', right: messages.length > 0 ? 'calc(7.4rem + env(safe-area-inset-right))' : 'calc(0.9rem + env(safe-area-inset-right))', zIndex: 50, padding: '0.4rem 0.8rem', borderRadius: '10px', background: whatsappMode ? '#25D366' : '#161b24', border: `1px solid ${whatsappMode ? '#25D366' : 'rgba(255,255,255,0.14)'}`, boxShadow: '0 2px 10px rgba(0,0,0,0.4)', cursor: 'pointer', color: whatsappMode ? '#062b16' : '#cbd5e1', fontSize: '0.78rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.35rem' }}>&#128172; {whatsappMode ? 'WhatsApp: ON' : 'WhatsApp'}</button>
-        )}
+        {/* TOP RIGHT: hospital name (phone only, like the mockup) · WhatsApp (owner) · New chat */}
+        <div style={{ position: 'absolute', top: 'calc(0.6rem + env(safe-area-inset-top))', right: 'calc(0.9rem + env(safe-area-inset-right))', zIndex: 50, display: 'flex', alignItems: 'center', gap: '0.5rem', minHeight: '42px' }}>
+          {userGroupName && (
+            <span className="mobile-org" style={{ display: 'none', fontSize: '0.68rem', fontWeight: 500, letterSpacing: '0.14em', textTransform: 'uppercase', color: '#8b97a8', maxWidth: '36vw', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{userGroupName.replace(/\s+perfusion$/i, '')}</span>
+          )}
+          {user?.email === SUPER_OWNER_EMAIL && userGroupId && (
+            <button onClick={() => { setWhatsappMode(m => !m); setMessages([]); setActivePanel(null); setSidebarOpen(false) }} title="Talk only about your WhatsApp group chat (private to you)" style={{ padding: '0.4rem 0.8rem', borderRadius: '10px', background: whatsappMode ? '#25D366' : '#161b24', border: `1px solid ${whatsappMode ? '#25D366' : 'rgba(255,255,255,0.14)'}`, boxShadow: '0 2px 10px rgba(0,0,0,0.4)', cursor: 'pointer', color: whatsappMode ? '#062b16' : '#cbd5e1', fontSize: '0.78rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.35rem' }}>&#128172; {whatsappMode ? 'WhatsApp: ON' : 'WhatsApp'}</button>
+          )}
+          {messages.length > 0 && (
+            <button onClick={startNewChat} title="Start a new chat" style={{ padding: '0.4rem 0.8rem', borderRadius: '10px', background: '#161b24', border: '1px solid rgba(255,255,255,0.14)', boxShadow: '0 2px 10px rgba(0,0,0,0.4)', cursor: 'pointer', color: '#cbd5e1', fontSize: '0.78rem', fontWeight: 500, display: 'flex', alignItems: 'center', gap: '0.3rem' }}>+ New chat</button>
+          )}
+        </div>
         {whatsappMode && (
           <div style={{ position: 'absolute', top: 'calc(3.1rem + env(safe-area-inset-top))', left: '50%', transform: 'translateX(-50%)', zIndex: 40, background: 'rgba(37,211,102,0.12)', border: '1px solid rgba(37,211,102,0.4)', color: '#4ade80', fontSize: '0.68rem', fontWeight: 600, padding: '0.3rem 0.7rem', borderRadius: '999px', whiteSpace: 'nowrap' }}>&#128172; WhatsApp Chat mode — answering only from your group texts</div>
         )}
