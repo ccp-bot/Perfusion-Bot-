@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getCaller, unauthorized } from '../../lib/auth'
 import OpenAI from 'openai'
 
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! })
+const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY!, timeout: 60_000, maxRetries: 1 })
 
 export async function POST(req: NextRequest) {
   // Signed-in users only (each call costs money).

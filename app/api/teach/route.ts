@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
 import OpenAI from 'openai'
+import { TIMEOUTS } from '../../lib/timeouts'
 import { getCaller, getGroupRole, isManager, serverDb as supabase, unauthorized } from '../../lib/auth'
 import { notifyGroup } from '../../lib/notify'
 
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY! })
+const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY!, timeout: TIMEOUTS.embedding, maxRetries: 1 })
 
 
 async function embed(text: string): Promise<number[] | null> {

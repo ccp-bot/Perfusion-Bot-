@@ -1,3 +1,4 @@
+import { supabaseFetch } from './timeouts'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { createHmac, timingSafeEqual } from 'crypto'
 import { NextResponse } from 'next/server'
@@ -21,7 +22,7 @@ const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || ''
 
 /** Service-role client for server-side reads/writes (falls back to anon if the key isn't configured). */
 export const serverDb: SupabaseClient = createClient(url, serviceKey || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
-  auth: { autoRefreshToken: false, persistSession: false },
+  auth: { autoRefreshToken: false, persistSession: false }, global: { fetch: supabaseFetch() },
 })
 
 export interface Caller {

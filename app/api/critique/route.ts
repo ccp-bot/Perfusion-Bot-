@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getCaller, unauthorized } from '../../lib/auth'
 import Anthropic from '@anthropic-ai/sdk'
 
-const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY! })
+const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY!, timeout: 60_000, maxRetries: 1 })
 
 // POST /api/critique — COR reviews its own answer and suggests what a perfusionist
 // might flag as wrong, so the user can tap-to-fill a report.

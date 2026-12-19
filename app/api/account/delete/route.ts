@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { supabaseFetch } from '../../../lib/timeouts'
 import { createClient } from '@supabase/supabase-js'
 
 // Uses the service-role key so it can delete the auth account itself.
@@ -6,7 +7,7 @@ import { createClient } from '@supabase/supabase-js'
 const admin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-  { auth: { autoRefreshToken: false, persistSession: false } }
+  { auth: { autoRefreshToken: false, persistSession: false }, global: { fetch: supabaseFetch() } }
 )
 
 // POST /api/account/delete — permanently delete the signed-in user's own account and personal data.
