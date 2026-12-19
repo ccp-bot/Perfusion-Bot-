@@ -115,7 +115,7 @@ export default function HomeDashboard({ groupId, groupName, userId, userEmail, u
   const corSays = !card ? 'Pulling up today’s list…'
     : !card.setUp ? 'No checklist is set up for this hospital yet.'
     : !first ? 'Everything’s done for today. Nice work.'
-    : first.daysOverdue > 0 ? `Start with ${lead(first)}. It’s ${first.daysOverdue} day${first.daysOverdue === 1 ? '' : 's'} late.`
+    : first.daysOverdue > 0 ? `Start with ${lead(first)}. ${/^the .*s$/i.test(lead(first)) ? 'They’re' : 'It’s'} ${first.daysOverdue} day${first.daysOverdue === 1 ? '' : 's'} late.`
     : `Start with ${lead(first)}.`
   const dateLine = `${now.toLocaleDateString('en-US', { weekday: 'long' })} · ${now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}${groupName ? ` · ${groupName}` : ''}`
 
@@ -140,7 +140,7 @@ export default function HomeDashboard({ groupId, groupName, userId, userEmail, u
               : <span style={{ color: '#22c55e' }}>All done today.</span>)}
           </div>
           <div className="home-says" style={{ display: 'inline-block', padding: '0.5rem 0.9rem', borderRadius: '10px', border: '1px solid rgba(94,234,255,0.3)', background: 'rgba(94,234,255,0.05)', color: '#cbd5e1', fontSize: '0.88rem' }}>
-            COR-H: &ldquo;{corSays}&rdquo;
+            &ldquo;{corSays}&rdquo;
           </div>
         </div>
       </div>
