@@ -357,11 +357,10 @@ ${chatText ? `TEAM WHATSAPP GROUP CHAT:\n${chatText}` : 'No WhatsApp chat has be
         p_user_id: userId ? String(userId) : null,
         p_include_team_chat: wantsChat,
       }),
-      supabase.rpc('match_reference_library', {
-        query_embedding: embedding,
-        match_threshold: 0.4,
-        match_count: REFERENCE_SLOTS,
-      }),
+      // Only searched for people who see the textbook section (see textbooksOn below).
+      (process.env.TEXTBOOK_SECTION === 'all' || caller.isPlatformOwner)
+        ? supabase.rpc('match_reference_library', { query_embedding: embedding, match_threshold: 0.4, match_count: REFERENCE_SLOTS })
+        : Promise.resolve({ data: [] as any[], error: null }),
     ])
     let referenceMatches: any[] = []
     if (!refSearch.error) referenceMatches = (refSearch.data || []).filter(isReferenceRow)
