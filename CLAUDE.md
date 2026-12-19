@@ -34,6 +34,8 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
 - app/lib/dailyTasks.ts — Daily Task Assistant: due/overdue rules, today's list, mark done, equipment updates
 - app/lib/taskAssistant.ts — Daily Task Assistant chat side: screens messages, fast paths, Claude tool calls
 - app/lib/todoIntent.ts — "What do I need to do today?" phrase matcher (no imports; used by page.tsx AND the server)
+- app/lib/timeOffIntent.ts — strict time-off request matcher for chat (whole message must be a day-off ask with one real
+  date, today to 1 year ahead; dates parsed by hand, never new Date(string)). Test: node --experimental-strip-types scripts/test-time-off-intent.mts
 - app/components/TaskChecklist.tsx — tap-to-check checklist card shown in chat for "What do I need to do today?"
 - app/lib/checklistExport.ts + app/api/daily-tasks/export/route.ts — Excel export of the checklist (exceljs)
 - supabase-daily-tasks.sql — tables + UC Davis task list for the Daily Task Assistant (run once in SQL Editor)

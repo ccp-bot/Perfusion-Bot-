@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCaller, getGroupRole, isManager, serverDb as supabase, unauthorized, forbidden } from '../../lib/auth'
+import { isValidTimeOffDate } from '../../lib/timeOffIntent'
 
 
 // GET /api/time-off?groupId=xxx&userId=yyy — get time-off requests
@@ -36,6 +37,8 @@ export async function POST(req: NextRequest) {
   const { groupId, date, reason } = await req.json()
 
   if (!groupId || !date) return NextResponse.json({ error: 'Missing fields' }, { status: 400 })
+  // Only real dates from today up to a year ahead (stops odd parses like a "2037" request).
+  if (!isValidTimeOffDate(date)) return NextResponse.json({ error: 'Date must be YYYY-MM-DD, today to one year ahead' }, { status: 400 })
   if (!(await getGroupRole(caller, groupId))) return forbidden('Not a member of this group')
 
   const { error } = await supabase.from('time_off_requests').insert({
