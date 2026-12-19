@@ -11,6 +11,7 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
 - docs/DECISIONS.md — why things are built the way they are
 - docs/CHANGELOG.md — what shipped, by week
 - docs/IFU-QUEUE.md — IFUs found by the IFU scout, waiting for review and Global Library upload
+- docs/US-DEVICE-LIST.md — every US perfusion device by category, checked off as its IFU goes into COR
 - docs/SCHEDULED-TASKS.md — the recurring jobs that watch COR, with their prompts
 - docs/PROJECT-INSTRUCTIONS.md — standing instructions for the COR project in Claude
 - evals/ — test questions built from flagged wrong answers
