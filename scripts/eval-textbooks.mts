@@ -147,11 +147,11 @@ for (const q of QUESTIONS) {
       const [main, made] = await Promise.all([mainAnswer(q, docs, rules), makeTextbookNotesDetailed({ anthropic, question: q, refs })])
       const notes = made.notes
       const notesReason = made.reason
-      // Same as the route: the section shows under a withheld answer too; the differ line only under a shown one.
+      // Same as the route: the section shows only under a shown (not withheld) answer.
       const blocked = main.branch.check.status === 'blocked'
       const mainShown = blocked ? blockedMessage(main.branch.check, docs.map(docName)) : main.branch.body
       const differs = notes && !blocked ? await compareWithAnswer({ anthropic, question: q, answer: main.branch.body, notes }) : null
-      const shown = notes ? appendTextbookNotes(mainShown, notes, differs) : mainShown
+      const shown = notes && !blocked ? appendTextbookNotes(mainShown, notes, differs) : mainShown
       const tb = refs.filter(r => r.category === 'Textbook').map(r => ({ name: r.source_file, content: r.content }))
       const copy = notes && tb.length ? longestCopiedRun(withoutShortQuotations(notes.bullets), tb) : { words: 0, doc: null, sample: '' }
       rows.push({ q, docs: docs.map(docName), refs: refs.map(r => r.source_file), main, notes, notesReason, differs, shown, copy })
@@ -172,7 +172,7 @@ const lines: string[] = []
 lines.push(`# Textbook section: before vs after (audit F6)`, '', `Run ${new Date().toISOString()} · hospital group ${groupId} · model claude-sonnet-4-6 · ${QUESTIONS.length} questions`, '',
   'The main answer is made once, exactly as live COR makes it, and checked with both main\'s live check and this branch\'s. The "From the textbooks" section is made separately from the reference passages and shown only if it passed its own check.', '')
 lines.push('| # | Question | Reference passages | Main answer check (live → branch) | Textbook section | Longest copied run (words) |', '|---|---|---|---|---|---|')
-rows.forEach((r, i) => lines.push(`| ${i + 1} | ${r.q} | ${r.refs.length ? r.refs.join('; ') : '(none)'} | ${r.main.live.check.status} → ${r.main.branch.check.status} | ${r.notes ? `shown (${r.notes.check.status}${r.notes.check.repaired ? ', after one repair' : ''}${r.differs ? '; differs from answer' : ''})` : `not shown: ${String(r.notesReason || '-').replace(/\|/g, '/').slice(0, 160)}`} | ${r.copy.words} |`))
+rows.forEach((r, i) => lines.push(`| ${i + 1} | ${r.q} | ${r.refs.length ? r.refs.join('; ') : '(none)'} | ${r.main.live.check.status} → ${r.main.branch.check.status} | ${r.notes && r.main.branch.check.status === 'blocked' ? 'made, hidden (answer withheld)' : r.notes ? `shown (${r.notes.check.status}${r.notes.check.repaired ? ', after one repair' : ''}${r.differs ? '; differs from answer' : ''})` : `not shown: ${String(r.notesReason || '-').replace(/\|/g, '/').slice(0, 160)}`} | ${r.copy.words} |`))
 rows.forEach((r, i) => {
   lines.push('', `## ${i + 1}. ${r.q}`, '', `Documents: ${r.docs.join('; ') || '(none)'}`, `Reference passages: ${r.refs.join('; ') || '(none)'}`, '')
   lines.push(`### Shown answer — main check live: ${r.main.live.check.status}${r.main.live.check.problems.length ? ` (${r.main.live.check.problems.join(' ')})` : ''}; branch: ${r.main.branch.check.status}${r.main.branch.check.problems.length ? ` (${r.main.branch.check.problems.join(' ')})` : ''}`, '', esc(r.shown), '')

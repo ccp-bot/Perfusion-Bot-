@@ -618,14 +618,14 @@ ${userNotesContext}`
     } catch (e) { console.error('[answer check] could not file report', e) }
   }
 
-  // "From the textbooks" — added only if it passed its own check; waits at most 20 s more. It is also shown under a
-  // withheld answer: it was checked on its own, so the user still gets the published references (run 6, Dec 19).
-  // Under a shown answer, one quick call says when the books and the answer differ on a point.
+  // "From the textbooks" — added under a SHOWN answer only, if it passed its own check; waits at most 20 s more.
+  // (Not under a withheld answer: run 7 showed background bullets standing in for missing emergency steps.)
+  // One quick call says when the books and the answer differ on a point.
   let sourceQuotes = check.quotes
-  if (answer !== TRY_AGAIN) {
+  if (check.status !== 'blocked' && answer !== TRY_AGAIN) {
     const notes = await Promise.race([textbookNotes, new Promise<null>(r => setTimeout(() => r(null), 20_000))])
     if (notes) {
-      const differs = check.status === 'blocked' ? null : await compareWithAnswer({ anthropic, question: message, answer, notes })
+      const differs = await compareWithAnswer({ anthropic, question: message, answer, notes })
       answer = appendTextbookNotes(answer, notes, differs)
       for (const b of notes.books) if (!usedDocs.includes(b)) usedDocs.push(b)
       sourceQuotes = [...sourceQuotes, ...notes.check.quotes]

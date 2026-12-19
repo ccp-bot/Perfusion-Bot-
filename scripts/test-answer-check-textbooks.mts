@@ -2,7 +2,7 @@
 // Run: npx tsx scripts/test-answer-check-textbooks.mts   (no network, no keys)
 import { precheck, locateQuote, looksGarbled, answerUnits, referenceClaims, trimTextbookQuote, withoutCitationNumbers, numberTokens, type CheckSource } from '../app/lib/answerCheck'
 import { COPY_RUN_LIMIT, longestCopiedRun, withoutShortQuotations, REFERENCE_BOOKS } from '../app/lib/referenceLibrary'
-import { appendTextbookNotes } from '../app/lib/textbookNotes'
+import { appendTextbookNotes, keepConceptBullets, bulletHasValue } from '../app/lib/textbookNotes'
 
 let pass = 0, fail = 0
 function ok(name: string, cond: boolean, info?: unknown) {
@@ -184,6 +184,17 @@ console.log('Textbook section')
   ok('caveat and differ line go in the section, before SOURCES', caveat.includes("protocol comes first") && caveat.indexOf('**Note:**') < caveat.indexOf('SOURCES:'), caveat)
   ok('"Standard 8.1" is not a value', numberTokens(withoutCitationNumbers('AmSECT Standard 8.1 and Guideline 8.2 require ACT monitoring')).length === 0)
   ok('no book name contains a digit', REFERENCE_BOOKS.every(b => !/\d/.test(b.name)))
+}
+
+console.log('Concepts only')
+{
+  ok('a number is a value', bulletHasValue("- Matte's notes that the prime Hct should be in the mid 20s or 25%."))
+  ok('a formula in words is a value', bulletHasValue("- On Bypass gives the prime Hct as the patient Hct times blood volume divided by the total volume."))
+  ok('an edition is not a value', !bulletHasValue("- Hensley's (6th ed.) explains why air enters the arterial line and why the head-down position is used."))
+  ok('PaCO2 and a standard number are not values', !bulletHasValue('- The AmSECT Standard 8.1 asks for PaCO2 monitoring during CPB.'))
+  const raw = "- Hensley's (6th ed.) explains the mechanism.\n- Matte's gives SVC 16 Fr and IVC 20 Fr for this weight.\nQUOTE: SVC 16 Fr\n- Falter's lists the risks of\n  rapid rewarming.\nSOURCES: A | B"
+  const k = keepConceptBullets(raw)
+  ok('value bullet and QUOTE removed, others kept and joined', k.dropped === 1 && !k.text.includes('16') && !k.text.includes('QUOTE') && k.text.includes('risks of rapid rewarming') && k.text.includes('SOURCES: A | B'), k)
 }
 
 console.log(`\n${pass} passed, ${fail} failed`)

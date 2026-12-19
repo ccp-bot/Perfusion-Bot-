@@ -9,7 +9,7 @@
 //
 // No imports beyond the SDK and sibling libs, so scripts/eval-textbooks.mts can load it.
 import Anthropic from '@anthropic-ai/sdk'
-import { checkAnswer, type AnswerCheck, type CheckSource } from './answerCheck'
+import { checkAnswer, numberTokens, withoutCitationNumbers, type AnswerCheck, type CheckSource } from './answerCheck'
 import { namesReference, referenceBook, referenceKindOf, type ReferenceDoc } from './referenceLibrary'
 
 export const NOTES_HEADING = '**From the textbooks:**'
@@ -32,20 +32,45 @@ ${passages}
 
 Write 1 to 4 short hyphen bullets. Rules:
 - Use ONLY the passages above. No general knowledge, no other sources. Never say what a book does NOT say, and never draw a conclusion the passage doesn't state.
-- Lead with what the question asks for. If a passage states the value, range, size, dose or formula the perfusionist is asking about, GIVE it (with its QUOTE line). A bullet that only says "the book has a table" or "the book discusses this" is useless: leave it out.
-- Each bullet names its source in the sentence, with edition, e.g. "Hensley's (6th ed.) notes that ..." or "The AmSECT Standards and Guidelines for Perfusion Practice (Standard 8.1) require ...". Never give page or chapter numbers; the passages have none. No publication years.
-- TEXTBOOKS: say it in your own words; do not copy or closely follow their sentences. Never reuse more than a few words of a textbook in a row unless they are inside quotation marks, and quote at most one short sentence per bullet. STANDARDS may be quoted word for word.
-- Every number or formula you give must be shown, word for word, in a QUOTE line taken from the passage that states it. For a textbook, each QUOTE is one sentence, or the shortest part of one, showing the value and what it belongs to. A value from a TABLE may be used only if the passage shows what the row and the column mean (headers or a caption); the QUOTE then includes the row label with the values, and the bullet says what each value is (e.g. weight range, cannula, size).
+- CONCEPTS ONLY: explain the why, the mechanism, the risks, what to watch for, and the options the books describe. Give NO numbers, doses, sizes, ranges, targets, settings or formulas (not even in words, like "equals" or "divided by"). Numbers come from the hospital's documents, never from this section. If a book has a value or table the perfusionist may want, you may say what it covers, e.g. "Matte's book has a cannula sizing table by patient weight."
+- Lead with what bears most directly on the question. Skip anything generic.
+- Each bullet names its source in the sentence, with edition, e.g. "Hensley's (6th ed.) notes that ..." or "The AmSECT Standards and Guidelines for Perfusion Practice require ...". Never give page or chapter numbers or publication years.
+- Say it in your own words; never reuse more than a few words of a book in a row. STANDARDS may be quoted in quotation marks.
 - Keep the passage's wording of how strong a statement is ("should include" is not "primary", "may" is not "must").
+- If two books disagree, say so plainly in one bullet.
+- For an emergency or a step-by-step procedure, do not write a partial list of steps; only add background (why it happens, what the books emphasize).
 - Some passages were scanned from print and contain garbled text. Never use, repair or guess at garbled text.
-- If a passage is for a different setting (pediatric vs adult, ECMO vs CPB), say so in the bullet.
+- If a passage is for a different setting (pediatric vs adult, ECMO vs CPB, weaning vs starting), say so in the bullet.
 - If the passages add nothing useful to this question, reply with exactly: NONE
 
 Format, and nothing else:
 - bullet
 - bullet
-QUOTE: <exact text from a passage>
 SOURCES: <exact NAME of each reference you used, separated by " | ">`
+}
+
+// A bullet that states a value or a formula. Editions, standard numbers and chemical names (PaCO2) don't count.
+const FORMULA_WORDS = /(=|\u00d7|\bequals?\b|\bequal to\b|\bmultiplied by\b|\bdivided by\b|\btimes the\b|\bformula\b|\bcalculated (as|by|from)\b|\bratio of\b|\bper (kg|kilogram|m2|square))/i
+export function bulletHasValue(line: string): boolean {
+  return numberTokens(withoutCitationNumbers(line.replace(/\(\s*\d{4}\s*\)/g, ''))).length > 0 || FORMULA_WORDS.test(line)
+}
+// Keeps the bullets with no values or formulas, drops QUOTE lines and anything else, keeps SOURCES.
+export function keepConceptBullets(raw: string): { text: string; dropped: number } {
+  let dropped = 0
+  const out: string[] = []
+  let inBullet = false
+  for (const line of raw.split('\n')) {
+    if (/^\s*SOURCES?\s*:/i.test(line)) { out.push(line); inBullet = false; continue }
+    if (/^\s*QUOTE\s*:/i.test(line)) { inBullet = false; continue }
+    if (/^\s*[-*\u2022]\s+/.test(line)) {
+      inBullet = !bulletHasValue(line)
+      if (inBullet) out.push(line); else dropped++
+      continue
+    }
+    // A wrapped continuation line belongs to the bullet above it.
+    if (line.trim() && inBullet) { if (bulletHasValue(line)) { out.pop(); dropped++; inBullet = false } else out[out.length - 1] += ' ' + line.trim() }
+  }
+  return { text: out.join('\n').trim(), dropped }
 }
 
 export type TextbookNotes = { bullets: string; books: string[]; check: AnswerCheck }
@@ -77,9 +102,13 @@ export async function makeTextbookNotesDetailed(args: { anthropic: Anthropic; qu
   if (/^NONE\b/i.test(raw)) return none('writer said the passages add nothing (NONE)')
   const sources: CheckSource[] = refs.map(d => ({ name: d.source_file, content: d.content, kind: referenceKindOf(d.category) || 'standard' }))
   const names = Array.from(new Set(refs.map(d => d.source_file)))
-  const { body, check } = await checkAnswer({ anthropic, answerWithQuotes: raw, question, sources, docNames: names })
-  // Only a section that passed is shown: verified (numbers quoted and labels confirmed) or not_needed (no numbers or
-  // formulas at all). blocked / unchecked -> dropped.
+  // Concepts only (run 7, Dec 19): a garbled scanned formula reached a user written out in words, which the number
+  // check can't see. So any bullet with a number, a formula (also in words) or a QUOTE line is removed; the rest is kept.
+  const kept = keepConceptBullets(raw)
+  if (kept.dropped > 0) console.warn('[textbook notes] removed bullets with numbers or formulas', { count: kept.dropped })
+  if (!kept.text.split('\n').some(l => /^\s*[-*\u2022]/.test(l))) return none(`every bullet had a number or formula (${kept.dropped} removed)`)
+  const { body, check } = await checkAnswer({ anthropic, answerWithQuotes: kept.text, question, sources, docNames: names })
+  // Only a section that passed is shown. With numbers removed it should be not_needed; anything else -> dropped.
   if (check.status !== 'verified' && check.status !== 'not_needed') {
     console.warn('[textbook notes] dropped', { status: check.status, problems: check.problems })
     return { notes: null, reason: `check ${check.status}: ${check.problems.join(' ') || '(no detail)'}` }
