@@ -332,23 +332,43 @@ ${chatText ? `TEAM WHATSAPP GROUP CHAT:\n${chatText}` : 'No WhatsApp chat has be
     // EXPLICITLY asks about the chat. Otherwise it's excluded from every answer.
     const wantsChat = /\b(whats?app|whats app|group chat|team chat|group message|group thread|the group chat|the chat)\b/i.test(`${message} ${retrievalQuery}`)
 
-    // 1) Semantic search across all docs.
-    // match_documents searches EVERY hospital's and user's documents (and private WhatsApp chats); most matches are
-    // filtered out below. With only 10, other hospitals' documents could crowd out this group's protocols entirely.
-    const { data: rawMatches, error: matchErr } = await supabase.rpc('match_documents', {
+    // 1) Semantic search.
+    // match_documents_scoped (supabase-match-documents-scoped.sql) applies the inGroup + team-chat rules inside the
+    // database and only scores the rows this user may see — still an exact search, no approximate index. It returns
+    // each match's group/institution/user/archived, so the same JS filter below still runs as a second guard.
+    // If that function isn't installed yet, fall back to the old match_documents, which scores EVERY hospital's
+    // and user's documents (60 candidates, most filtered out below) — slow and heavy on Disk IO.
+    let matches: any[] = []
+    let metaById: Record<string, any> = {}
+    const scoped = await supabase.rpc('match_documents_scoped', {
       query_embedding: embedding,
       match_threshold: 0.4,
-      match_count: 60,
+      match_count: 10,
+      p_group_id: groupId ? String(groupId) : null,
+      p_user_id: userId ? String(userId) : null,
+      p_include_team_chat: wantsChat,
     })
-    if (matchErr) console.error('[retrieval] match_documents', matchErr.message)
-    const matches = rawMatches || []
+    if (!scoped.error) {
+      matches = scoped.data || []
+      for (const m of matches) metaById[m.id] = m
+    } else {
+      console.error('[retrieval] match_documents_scoped', scoped.error.message, '— falling back to match_documents')
+      const { data: rawMatches, error: matchErr } = await supabase.rpc('match_documents', {
+        query_embedding: embedding,
+        match_threshold: 0.4,
+        match_count: 60,
+      })
+      if (matchErr) console.error('[retrieval] match_documents', matchErr.message)
+      matches = rawMatches || []
+      if (matches.length > 0) {
+        // match_documents only returns id/content/similarity — look up each match's group/institution to scope it.
+        const ids = matches.map((m: any) => m.id)
+        const { data: meta } = await supabase.from('documents').select('id, group_id, institution_id, archived, source_file, user_id, category').in('id', ids)
+        for (const m of (meta || [])) metaById[m.id] = m
+      }
+    }
     let semanticDocs: any[] = []
     if (matches.length > 0) {
-      // match_documents only returns id/content/similarity — look up each match's group/institution to scope it.
-      const ids = matches.map((m: any) => m.id)
-      const { data: meta } = await supabase.from('documents').select('id, group_id, institution_id, archived, source_file, user_id, category').in('id', ids)
-      const metaById: Record<string, any> = {}
-      for (const m of (meta || [])) metaById[m.id] = m
       semanticDocs = matches
         .filter((m: any) => {
           const info = metaById[m.id]

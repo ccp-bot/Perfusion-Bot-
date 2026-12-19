@@ -32,6 +32,11 @@ Add new entries at the top of the right section: date — decision — why.
 - **Flagged answers are the feedback loop**: Reports → taught corrections → eval set.
 - **Wide retrieval, then filter** (Dec 18): `match_documents` asks for 60 matches and the keyword pass 100 rows because
   both search every hospital and are filtered afterwards. Moving the filter into SQL is on the roadmap.
+- **Exact, hospital-scoped search in SQL** (Dec 19, audit F2): `match_documents_scoped` applies the same visibility
+  rules as `inGroup()` before scoring, so each call reads ~6x less (the old scan of every row drained Supabase Disk IO
+  Dec 18-19). No approximate vector index: Clifton's rule is that answers must not get worse, and ivfflat/HNSW can
+  silently drop matches. Tested on 24 real past questions x 3 users: every document the old search found is still
+  found, in the same order.
 
 ## Scheduling and notifications
 

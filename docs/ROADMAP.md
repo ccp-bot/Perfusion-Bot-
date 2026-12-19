@@ -81,8 +81,8 @@ Last updated: 2026-12-18
 - [ ] `evals/`: first 25 test questions from open Reports (question, bad answer, what's wrong, correct answer)
 - [ ] Eval runner script: re-ask each question, check the answer and that it cites a source
 - [ ] Reranker (Cohere Rerank) after hybrid retrieval
-- [ ] Filter by hospital inside `match_documents` (today it searches every hospital, then filters — two
-      cross-institution leaks were fixed in July)
+- [x] Filter by hospital inside the semantic search (`match_documents_scoped`, Dec 19 — audit F2). The keyword
+      pass still searches every hospital, then filters
 
 ## Lane 3 — Knowledge base
 
