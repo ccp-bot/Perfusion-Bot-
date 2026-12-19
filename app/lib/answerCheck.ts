@@ -75,6 +75,8 @@ export function withoutCitationNumbers(s: string): string {
     .replace(/\b(?=[A-Za-z]*[\d\u2080-\u2089])(?:[A-Z][a-z]?[\d\u2080-\u2089]*){2,}\b|\bO[2\u2082]\b/g, ' ')
     // Labels, not values: "Step 1", "Class 2a", "Phase 3", "Tier 1", "Option 2".
     .replace(/\b(?:step|class|phase|tier|option|stage|level of evidence)\s+\d+[a-c]?\b/gi, ' ')
+    // Names, not values: "2-site cannulation", "3-way stopcock", "2-lumen" (run 11: "2-site ECMO chart" withheld an answer).
+    .replace(/\b\d+-(?:site|lumen|way|port|stage|vessel|chamber|stop|limb)\b/gi, ' ')
 }
 
 // The most text a quote may silently skip between two of its pieces. Enough to drop a sentence or two inside one

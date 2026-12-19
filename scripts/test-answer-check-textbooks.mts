@@ -2,7 +2,7 @@
 // Run: npx tsx scripts/test-answer-check-textbooks.mts   (no network, no keys)
 import { precheck, locateQuote, looksGarbled, answerUnits, referenceClaims, trimTextbookQuote, withoutCitationNumbers, numberTokens, type CheckSource } from '../app/lib/answerCheck'
 import { COPY_RUN_LIMIT, longestCopiedRun, withoutShortQuotations, REFERENCE_BOOKS } from '../app/lib/referenceLibrary'
-import { appendTextbookNotes, keepConceptBullets, bulletHasValue, isWarningBullet, bookOfBullet, firstJsonArray } from '../app/lib/textbookNotes'
+import { appendTextbookNotes, keepConceptBullets, bulletHasValue, isWarningBullet, bookOfBullet, firstJsonArray, termsMissingFromPassage } from '../app/lib/textbookNotes'
 
 let pass = 0, fail = 0
 function ok(name: string, cond: boolean, info?: unknown) {
@@ -208,6 +208,11 @@ console.log('Concepts only')
   ok('"Cardiopulmonary Bypass (2nd ed.)" is Falter', bookOfBullet('- Cardiopulmonary Bypass (2nd ed.) explains air entry.', [HENSLEY, FALTER_N]) === FALTER_N)
   ok('"different" is not a warning', !isWarningBullet("- Hensley's describes different cannula types."))
   ok('a formula mentioned by name is not a value', !bulletHasValue('- ELSO describes the recirculation fraction formula for VV ECMO.'))
+  ok('a solution the passage never names is caught', termsMissingFromPassage("- Hensley's notes del Nido is often given as one shot.", 'is often one shot with a large induction dose lasting a long time').join() === 'del nido')
+  ok('a solution the passage names passes', termsMissingFromPassage("- Hensley's notes del Nido is often given as one shot.", 'del Nido cardioplegia is often one shot').length === 0)
+  ok('"equal volumes" is not a formula', !bulletHasValue("- Matte's describes removing and replacing equal volumes during rewarming."))
+  ok('"about two hours" is a value', bulletHasValue("- Hensley's says one dose lasts about two hours."))
+  ok('"2-site" is a name, not a value', numberTokens(withoutCitationNumbers('Per the 2-site ECMO cannulation chart, use femoral access.')).length === 0)
   ok('first JSON array is read even with text after it', JSON.stringify(firstJsonArray('Here: [{"n":1,"ok":true}] and [x]')) === '[{"n":1,"ok":true}]')
   ok('"one of the risks" and "second edition" are not values', !bulletHasValue("- Hensley's, second edition, says air entry is one of the risks."))
   ok('PaCO2 and a standard number are not values', !bulletHasValue('- The AmSECT Standard 8.1 asks for PaCO2 monitoring during CPB.'))

@@ -50,12 +50,12 @@ SOURCES: <exact NAME of each reference you used, separated by " | ">`
 }
 
 // A bullet that states a value or a formula. Editions, standard numbers and chemical names (PaCO2) don't count.
-const FORMULA_WORDS = /(=|\u00d7|\bequals?\b|\bequal to\b|\bmultiplied by\b|\bdivided by\b|\btimes the\b|\bcalculated (as|by|from)\b|\bper (kg|kilogram|m2|square))/i
+const FORMULA_WORDS = /(=|\u00d7|\bequals\b|\bis equal to\b|\bequal to\b|\bmultiplied by\b|\bdivided by\b|\btimes the\b|\bcalculated (as|by|from)\b|\bper (kg|kilogram|m2|square))/i
 // Numbers written as words that state a value: multipliers ("five times", "twice", "doubled"), fractions ("a fifth",
 // "half of"), ratios ("two-to-one"), percent, "-fold", hundreds. Plain counts ("two books", "four options",
 // "double-lumen") are not values (run 9: they removed good bullets).
 const W = '(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)'
-const NUMBER_WORDS = new RegExp(`\\b${W}\\s+times\\b|\\btwice\\b|\\b(?:halved|halving|doubled|doubling|tripled|tripling|quadrupled)\\b|\\b(?:a|one)\\s+(?:half|third|quarter|fifth|tenth)\\b|\\b(?:half|thirds?|quarters?|fifths?|tenths?)\\s+(?:of|the)\\b|\\b(?:one|${W})-to-(?:one|${W})\\b|\\bpercent\\b|\\b${W}-?fold\\b|\\b(?:hundreds?|thousands?)\\b`, 'i')
+const NUMBER_WORDS = new RegExp(`\\b${W}\\s+times\\b|\\btwice\\b|\\b(?:halved|halving|doubled|doubling|tripled|tripling|quadrupled)\\b|\\b(?:a|one)\\s+(?:half|third|quarter|fifth|tenth)\\b|\\b(?:half|thirds?|quarters?|fifths?|tenths?)\\s+(?:of|the)\\b|\\b(?:one|${W})-to-(?:one|${W})\\b|\\b(?:one|${W})\\s+(?:hours?|minutes?|seconds?|days?|weeks?|months?)\\b|\\bpercent\\b|\\b${W}-?fold\\b|\\b(?:hundreds?|thousands?)\\b`, 'i')
 export function bulletHasValue(line: string): boolean {
   return numberTokens(withoutCitationNumbers(line.replace(/\(\s*\d{4}\s*\)/g, ''))).length > 0 || FORMULA_WORDS.test(line) || NUMBER_WORDS.test(line)
 }
@@ -172,6 +172,20 @@ export function bookOfBullet(line: string, names: string[]): string | null {
   return best ? best.n : null
 }
 
+// Drugs, solutions and devices a bullet can wrongly attach a passage to (run 11: Hensley's one-shot text, which
+// never names the solution, was credited to del Nido). If a bullet names one, the named book's passage must too.
+const NAMED_TERMS = ['del nido', 'custodiol', 'htk', 'bretschneider', 'buckberg', 'st. thomas', 'st thomas', 'plegisol',
+  'microplegia', 'blood cardioplegia', 'crystalloid cardioplegia', 'heparin', 'protamine', 'bivalirudin', 'argatroban',
+  'antithrombin', 'at3', 'at-iii', 'ffp', 'fresh frozen plasma', 'tranexamic', 'aminocaproic', 'aprotinin', 'nitric oxide',
+  'milrinone', 'epinephrine', 'norepinephrine', 'vasopressin', 'phenylephrine', 'mannitol', 'albumin', 'bicarbonate',
+  'calcium', 'magnesium', 'potassium', 'lidocaine', 'impella', 'cardiohelp', 'iabp', 'balloon pump', 'cell saver',
+  'hemoconcentrator', 'avalon', 'crescent', 'centrifugal', 'roller pump', 'muf', 'zero-balance', 'zbuf', 'cpb', 'ecmo']
+export function termsMissingFromPassage(bullet: string, passage: string): string[] {
+  const b = bullet.toLowerCase(), p = passage.toLowerCase().replace(/\s+/g, ' ')
+  const has = (t: string) => new RegExp(`(^|[^a-z0-9])${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`).test(b)
+  return NAMED_TERMS.filter(t => has(t) && !p.includes(t) && !(t === 'zero-balance' && /zero[\s-]*balance/.test(p)))
+}
+
 // Reads each bullet against the passages. Returns one verdict per bullet, or null if the call failed (= drop all).
 export async function judgeBullets(args: { anthropic: Anthropic; question: string; refs: ReferenceDoc[]; bullets: string[] }): Promise<{ ok: boolean; why: string }[] | null> {
   const passages = args.refs.map((d, i) => `[Passage ${i + 1} — ${d.source_file}]\n${d.content}`).join('\n\n')
@@ -212,7 +226,12 @@ Reply with a JSON array only, nothing after it: [{"n": 1, "ok": true or false, "
         // Hensley's were credited to Falter's).
         const book = bookOfBullet(bullet, names)
         if (!book) return { ok: false, why: 'names no retrieved book' }
-        const own = args.refs.filter(d => d.source_file === book).map(d => ({ name: d.source_file, content: d.content, kind: referenceKindOf(d.category) || 'standard' as const }))
+        const ownRefs = args.refs.filter(d => d.source_file === book).sort((a, b) => Number(a.id) - Number(b.id))
+        const kind = referenceKindOf(ownRefs[0]?.category) || 'standard'
+        // Each chunk on its own, plus the book's chunks joined in order (run 11: a sentence split across two chunks).
+        const own = [...ownRefs.map(d => ({ name: book, content: d.content, kind })), { name: book, content: ownRefs.map(d => d.content).join(' '), kind }]
+        const missingTerms = termsMissingFromPassage(bullet.replace(/^\s*[-*\u2022]\s+/, '').replace(new RegExp(book.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'ig'), ''), ownRefs.map(d => d.content).join(' '))
+        if (missingTerms.length) return { ok: false, why: `${book} passage never names ${missingTerms.join(', ')}` }
         // Each sentence of the evidence is looked up on its own (run 10: real sentences from different parts of a
         // passage failed when looked up as one block). Every one must be in the named book.
         const ev = Array.isArray(v.evidence) ? v.evidence.map(String) : String(v.evidence || '').split(/(?<=[.!?;])\s+|\s*(?:\.\.\.|\u2026)\s*/)
