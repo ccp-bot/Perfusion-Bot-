@@ -2,7 +2,7 @@
 // Run: npx tsx scripts/test-answer-check-textbooks.mts   (no network, no keys)
 import { precheck, locateQuote, looksGarbled, answerUnits, referenceClaims, trimTextbookQuote, withoutCitationNumbers, numberTokens, type CheckSource } from '../app/lib/answerCheck'
 import { COPY_RUN_LIMIT, longestCopiedRun, withoutShortQuotations, REFERENCE_BOOKS } from '../app/lib/referenceLibrary'
-import { appendTextbookNotes, keepConceptBullets, bulletHasValue } from '../app/lib/textbookNotes'
+import { appendTextbookNotes, keepConceptBullets, bulletHasValue, isWarningBullet, bookOfBullet, firstJsonArray } from '../app/lib/textbookNotes'
 
 let pass = 0, fail = 0
 function ok(name: string, cond: boolean, info?: unknown) {
@@ -199,6 +199,11 @@ console.log('Concepts only')
   ok('a formula in words is a value', bulletHasValue("- On Bypass gives the prime Hct as the patient Hct times blood volume divided by the total volume."))
   ok('an edition is not a value', !bulletHasValue("- Hensley's (6th ed.) explains why air enters the arterial line and why the head-down position is used."))
   ok('numbers in words are values', ['- ELSO notes flow is five times the sweep.', '- Falter says a fifth of patients.', '- a two-to-one ratio per the Red Book.', '- Hensley says the dose is doubled.'].every(bulletHasValue))
+  ok('plain counts are not values', !['- ELSO describes a double-lumen cannula.', "- Hensley's lists four treatment options.", '- The two books disagree on positioning.', '- Matte describes the venous manifold.'].some(bulletHasValue))
+  ok('warning bullets are recognised', isWarningBullet("- Falter's notes steep Trendelenburg is no longer recommended.") && !isWarningBullet("- Hensley's explains how air enters the circuit."))
+  const AM = 'AmSECT Standards and Guidelines for Perfusion Practice', PEDS = 'AmSECT Standards and Guidelines for Pediatric and Congenital Perfusion Practice'
+  ok('a pediatric AmSECT bullet is credited to the pediatric standard, not the adult one', bookOfBullet('- The AmSECT pediatric standards say monitoring may include anti-Xa.', [AM, PEDS]) === PEDS)
+  ok('first JSON array is read even with text after it', JSON.stringify(firstJsonArray('Here: [{"n":1,"ok":true}] and [x]')) === '[{"n":1,"ok":true}]')
   ok('"one of the risks" and "second edition" are not values', !bulletHasValue("- Hensley's, second edition, says air entry is one of the risks."))
   ok('PaCO2 and a standard number are not values', !bulletHasValue('- The AmSECT Standard 8.1 asks for PaCO2 monitoring during CPB.'))
   const raw = "- Hensley's (6th ed.) explains the mechanism.\n- Matte's gives SVC 16 Fr and IVC 20 Fr for this weight.\nQUOTE: SVC 16 Fr\n- Falter's lists the risks of\n  rapid rewarming.\nSOURCES: A | B"

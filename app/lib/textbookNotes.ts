@@ -9,7 +9,7 @@
 //
 // No imports beyond the SDK and sibling libs, so scripts/eval-textbooks.mts can load it.
 import Anthropic from '@anthropic-ai/sdk'
-import { checkAnswer, numberTokens, withoutCitationNumbers, type AnswerCheck, type CheckSource } from './answerCheck'
+import { checkAnswer, locateQuote, numberTokens, withoutCitationNumbers, type AnswerCheck, type CheckSource } from './answerCheck'
 import { COPY_RUN_LIMIT, longestCopiedRun, namesReference, referenceBook, referenceKindOf, withoutShortQuotations, type ReferenceDoc } from './referenceLibrary'
 
 export const NOTES_HEADING = '**From the textbooks:**'
@@ -51,15 +51,18 @@ SOURCES: <exact NAME of each reference you used, separated by " | ">`
 
 // A bullet that states a value or a formula. Editions, standard numbers and chemical names (PaCO2) don't count.
 const FORMULA_WORDS = /(=|\u00d7|\bequals?\b|\bequal to\b|\bmultiplied by\b|\bdivided by\b|\btimes the\b|\bformula\b|\bcalculated (as|by|from)\b|\bratio of\b|\bper (kg|kilogram|m2|square))/i
-// Numbers written as words ("five times", "a fifth", "two-to-one", "twice"). "one", "first" and "second" are left out:
-// they are everyday words ("one of the risks", "second edition").
-const NUMBER_WORDS = /\b(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|half|halved?|halving|double[ds]?|doubling|twice|triple[ds]?|tripling|quarter|third|fourth|fifth|tenth|percent|dozen|fold)\b|\b\w+-to-\w+\b/i
+// Numbers written as words that state a value: multipliers ("five times", "twice", "doubled"), fractions ("a fifth",
+// "half of"), ratios ("two-to-one"), percent, "-fold", hundreds. Plain counts ("two books", "four options",
+// "double-lumen") are not values (run 9: they removed good bullets).
+const W = '(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)'
+const NUMBER_WORDS = new RegExp(`\\b${W}\\s+times\\b|\\btwice\\b|\\b(?:halved|halving|doubled|doubling|tripled|tripling|quadrupled)\\b|\\b(?:a|one)\\s+(?:half|third|quarter|fifth|tenth)\\b|\\b(?:half|thirds?|quarters?|fifths?|tenths?)\\s+(?:of|the)\\b|\\b(?:one|${W})-to-(?:one|${W})\\b|\\bpercent\\b|\\b${W}-?fold\\b|\\b(?:hundreds?|thousands?)\\b`, 'i')
 export function bulletHasValue(line: string): boolean {
   return numberTokens(withoutCitationNumbers(line.replace(/\(\s*\d{4}\s*\)/g, ''))).length > 0 || FORMULA_WORDS.test(line) || NUMBER_WORDS.test(line)
 }
 // Keeps the bullets with no values or formulas, drops QUOTE lines and anything else, keeps SOURCES.
-export function keepConceptBullets(raw: string): { text: string; dropped: number } {
+export function keepConceptBullets(raw: string): { text: string; dropped: number; removed: string[] } {
   let dropped = 0
+  const removed: string[] = []
   const out: string[] = []
   let inBullet = false
   for (const line of raw.split('\n')) {
@@ -67,13 +70,13 @@ export function keepConceptBullets(raw: string): { text: string; dropped: number
     if (/^\s*QUOTE\s*:/i.test(line)) { inBullet = false; continue }
     if (/^\s*[-*\u2022]\s+/.test(line)) {
       inBullet = !bulletHasValue(line)
-      if (inBullet) out.push(line); else dropped++
+      if (inBullet) out.push(line); else { dropped++; removed.push(line.trim()) }
       continue
     }
     // A wrapped continuation line belongs to the bullet above it.
-    if (line.trim() && inBullet) { if (bulletHasValue(line)) { out.pop(); dropped++; inBullet = false } else out[out.length - 1] += ' ' + line.trim() }
+    if (line.trim() && inBullet) { if (bulletHasValue(line)) { removed.push(`${out.pop()} ${line.trim()}`); dropped++; inBullet = false } else out[out.length - 1] += ' ' + line.trim() }
   }
-  return { text: out.join('\n').trim(), dropped }
+  return { text: out.join('\n').trim(), dropped, removed }
 }
 
 export type TextbookNotes = { bullets: string; books: string[]; check: AnswerCheck }
@@ -108,24 +111,28 @@ export async function makeTextbookNotesDetailed(args: { anthropic: Anthropic; qu
   // Concepts only (run 7, Dec 19): a garbled scanned formula reached a user written out in words, which the number
   // check can't see. So any bullet with a number, a formula (also in words) or a QUOTE line is removed; the rest is kept.
   const kept = keepConceptBullets(raw)
-  if (kept.dropped > 0) console.warn('[textbook notes] removed bullets with numbers or formulas', { count: kept.dropped })
+  if (kept.dropped > 0) console.warn('[textbook notes] removed bullets with numbers or formulas', kept.removed)
+  if (kept.removed.some(isWarningBullet)) return none(`a warning or disagreement had a number in it, so no section: ${kept.removed.filter(isWarningBullet).join(' / ').slice(0, 300)}`)
   let items = kept.text.split('\n').filter(l => /^\s*[-*\u2022]\s+/.test(l))
   if (items.length === 0) return none(`every bullet had a number or formula (${kept.dropped} removed)`)
   // Copying is judged per bullet (run 8): one bullet that follows a book too closely is removed, not the whole section.
   const textbooks = sources.filter(x => x.kind === 'textbook')
   const copied: string[] = []
+  const copiedBullets: string[] = []
   items = items.filter(b => {
     const run = textbooks.length ? longestCopiedRun(withoutShortQuotations(b), textbooks) : null
-    if (run && run.words > COPY_RUN_LIMIT) { copied.push(`${run.words} words from ${run.doc}`); return false }
+    if (run && run.words > COPY_RUN_LIMIT) { copied.push(`${run.words} words from ${run.doc}`); copiedBullets.push(b); return false }
     return true
   })
   if (copied.length) console.warn('[textbook notes] removed copied bullets', copied)
+  if (copiedBullets.some(isWarningBullet)) return none(`a warning or disagreement copied a book, so no section (${copied.join('; ')})`)
   if (items.length === 0) return none(`every bullet copied a book (${copied.join('; ')})`)
   // Faithfulness (run 8): with no numbers there is nothing for the number check to test, so each bullet is read
   // against the passages by a second call. Unsupported or missing-setting bullets are removed. Fails closed.
   const judged = await judgeBullets({ anthropic, question, refs, bullets: items })
   if (!judged) return none('faithfulness check failed or timed out')
-  const unsupported = items.flatMap((b, i) => (judged[i]?.ok ? [] : [`${b.slice(0, 80)} (${judged[i]?.why || 'unsupported'})`]))
+  const unsupported = items.flatMap((b, i) => (judged[i]?.ok ? [] : [`${b.slice(0, 160)} (${judged[i]?.why || 'unsupported'})`]))
+  if (items.some((b, i) => !judged[i]?.ok && isWarningBullet(b))) return none(`a warning or disagreement could not be confirmed, so no section: ${unsupported.join(' / ')}`)
   items = items.filter((_, i) => judged[i]?.ok)
   if (unsupported.length) console.warn('[textbook notes] removed unsupported bullets', unsupported)
   if (items.length === 0) return none(`no bullet was fully supported by the passages: ${unsupported.join(' / ')}`)
@@ -138,19 +145,29 @@ export async function makeTextbookNotesDetailed(args: { anthropic: Anthropic; qu
   const bullets = body.split('\n').filter(l => !/^\s*SOURCES?\s*:/i.test(l)).join('\n').trim()
   if (!bullets) return none('nothing left after the check')
   // SOURCES lists exactly the books the kept bullets name (full name or short name, e.g. "Falter's").
-  const books = names.filter(n => bullets.split('\n').some(l => namesReference(l, [n]) === n))
+  const books = names.filter(n => bullets.split('\n').some(l => bookOfBullet(l, names) === n))
   return { notes: { bullets, books, check }, reason: `shown${kept.dropped + copied.length + unsupported.length ? ` (${kept.dropped} value, ${copied.length} copied, ${unsupported.length} unsupported bullets removed)` : ''}` }
+}
+
+// A bullet that warns or says the books disagree. If such a bullet can't be shown, the section isn't shown either:
+// run 9 showed head-down advice alone after Falter's warning against steep Trendelenburg was removed.
+const WARNING = /\b(avoid|not recommended|no longer|contraindicat|warn|caution|danger|harm|worsen|exacerbat|disagree|differ|in contrast|however|should not|must not|never)/i
+export function isWarningBullet(line: string): boolean { return WARNING.test(line) }
+
+// Which retrieved book a bullet names. The adult AmSECT standard's short alias ("AmSECT") also appears in the pediatric
+// and MCS names, so the more specific names are tried first.
+export function bookOfBullet(line: string, names: string[]): string | null {
+  const ordered = [...names].sort((a, b) => Number(a === 'AmSECT Standards and Guidelines for Perfusion Practice') - Number(b === 'AmSECT Standards and Guidelines for Perfusion Practice'))
+  for (const n of ordered) if (namesReference(line, [n]) === n) return n
+  return null
 }
 
 // Reads each bullet against the passages. Returns one verdict per bullet, or null if the call failed (= drop all).
 export async function judgeBullets(args: { anthropic: Anthropic; question: string; refs: ReferenceDoc[]; bullets: string[] }): Promise<{ ok: boolean; why: string }[] | null> {
   const passages = args.refs.map((d, i) => `[Passage ${i + 1} — ${d.source_file}]\n${d.content}`).join('\n\n')
   const list = args.bullets.map((b, i) => `${i + 1}. ${b.replace(/^\s*[-*\u2022]\s+/, '')}`).join('\n')
-  try {
-    const res = await args.anthropic.messages.create({
-      model: 'claude-sonnet-4-6',
-      max_tokens: 800,
-      messages: [{ role: 'user', content: `You check a short textbook section that will be shown to a perfusionist under COR's answer.
+  const names = Array.from(new Set(args.refs.map(d => d.source_file)))
+  const prompt = `You check a short textbook section that will be shown to a perfusionist under COR's answer.
 
 QUESTION: ${args.question}
 
@@ -160,25 +177,49 @@ ${passages}
 BULLETS:
 ${list}
 
-For each bullet, ok is true only if ALL of these hold:
-1. Every claim in it is stated in a passage FROM THE BOOK IT NAMES (not another passage, not general knowledge). A claim about what a book does NOT say, or a conclusion the passage doesn't draw, is not supported.
+For each bullet, first find the sentence(s) in the passage of the book the bullet names that state its point (read the whole passage; different wording is fine). Then ok is true only if ALL of these hold:
+1. Every claim in it is stated in a passage FROM THE BOOK IT NAMES (not another book's passage, not general knowledge). A claim about what a book does NOT say, or a conclusion the passage doesn't draw, is not supported. A point the passage makes about a different topic (e.g. post-bypass ultrafiltration vs zero-balance) is not supported.
 2. It keeps the passage's strength of wording ("may" is not "should"; "should include" is not "primary"; a condition such as "poorly positioned cannula" is kept).
 3. If the passage is clearly about a specific setting (pediatric/neonatal/congenital, weaning, VA vs VV, ECMO vs CPB, a specific device) the bullet says so, unless the question is about that same setting.
-4. It matches the passage's scope (e.g. a "goal per m2" is not "no set volume").
-Reply with JSON only: [{"n": 1, "ok": true or false, "why": "<if false: at most 12 words>"}, ...]` }],
-    }, { timeout: 30_000, maxRetries: 0 })
-    const text = res.content.flatMap(b => (b.type === 'text' ? [b.text] : [])).join('')
-    const m = text.match(/\[[\s\S]*\]/)
-    if (!m) return null
-    const arr = JSON.parse(m[0]) as { n: number; ok: boolean; why?: string }[]
-    return args.bullets.map((_, i) => {
-      const v = arr.find(x => Number(x.n) === i + 1)
-      return { ok: v?.ok === true, why: v?.why || (v ? '' : 'no verdict') }
-    })
-  } catch (e) {
-    console.warn('[textbook notes] faithfulness check failed', e)
-    return null
+4. Nothing important is turned around (cause vs effect, order of events).
+Reply with a JSON array only, nothing after it: [{"n": 1, "ok": true or false, "evidence": "<the supporting sentence copied word for word from that book's passage, or empty>", "why": "<if false: at most 12 words>"}]`
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const res = await args.anthropic.messages.create({
+        model: 'claude-sonnet-4-6',
+        max_tokens: 1500,
+        messages: [{ role: 'user', content: prompt }],
+      }, { timeout: 30_000, maxRetries: 0 })
+      const text = res.content.flatMap(b => (b.type === 'text' ? [b.text] : [])).join('')
+      const arr = firstJsonArray(text) as { n: number; ok: boolean; evidence?: string; why?: string }[] | null
+      if (!arr) { console.warn('[textbook notes] faithfulness reply unreadable', { attempt }); continue }
+      return args.bullets.map((bullet, i) => {
+        const v = arr.find(x => Number(x.n) === i + 1)
+        if (!v) return { ok: false, why: 'no verdict' }
+        if (v.ok !== true) return { ok: false, why: v.why || 'unsupported' }
+        // The supporting sentence must really be in the passage of the book the bullet names (run 9: points from
+        // Hensley's were credited to Falter's).
+        const book = bookOfBullet(bullet, names)
+        if (!book) return { ok: false, why: 'names no retrieved book' }
+        const own = args.refs.filter(d => d.source_file === book).map(d => ({ name: d.source_file, content: d.content, kind: referenceKindOf(d.category) || 'standard' as const }))
+        if (!v.evidence || !locateQuote(v.evidence, own)) return { ok: false, why: `supporting text not found in ${book}` }
+        return { ok: true, why: '' }
+      })
+    } catch (e) {
+      console.warn('[textbook notes] faithfulness check failed', { attempt, e })
+    }
   }
+  return null
+}
+
+// The first complete JSON array in a reply (text after it is ignored).
+export function firstJsonArray(text: string): unknown[] | null {
+  const start = text.indexOf('[')
+  if (start === -1) return null
+  for (let end = text.indexOf(']', start); end !== -1; end = text.indexOf(']', end + 1)) {
+    try { const v = JSON.parse(text.slice(start, end + 1)); if (Array.isArray(v)) return v } catch { /* keep looking */ }
+  }
+  return null
 }
 
 // When the section and COR's answer above it disagree on a value or a recommendation, say so in one line.
