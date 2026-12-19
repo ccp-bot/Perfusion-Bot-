@@ -138,6 +138,17 @@ const COR_PLACEHOLDERS = [
 // Shown (and saved to History) when /api/chat brings back no answer; the error card adds what went wrong.
 const CHAT_FAILED = "COR couldn't finish that answer just now. Please send your question again."
 
+// The hospital (group) a person last picked in the switcher, remembered per user on this device, so a
+// reload or app restart opens the same hospital instead of the first one in the list (audit F4).
+function readChosenGroup(userId: string | undefined): string | null {
+  if (!userId || typeof window === 'undefined') return null
+  try { return localStorage.getItem(`cor_group_${userId}`) } catch { return null }
+}
+function saveChosenGroup(userId: string | undefined, groupId: string | undefined) {
+  if (!userId || !groupId || typeof window === 'undefined') return
+  try { localStorage.setItem(`cor_group_${userId}`, groupId) } catch {}
+}
+
 export default function Home() {
   const [messages, setMessages] = useState<{role: string, content: string, image?: string, error?: Failure}[]>([])
   const [input, setInput] = useState('')
@@ -313,8 +324,13 @@ export default function Home() {
       if (!session) {
         window.location.href = '/login'
       } else {
-        setUser(session.user)
-        userRef.current = session.user
+        // Supabase fires this on every auth event: sign-in, the hourly token refresh, and each time the tab
+        // comes back into focus. Only a DIFFERENT person counts as a new user. Keeping the same user object
+        // otherwise stops every [user] effect from re-running (profile, groups, notifications, workplaces...),
+        // which used to reload ~7 things and jump the chosen hospital back to the first one (audit F4).
+        const next = session.user
+        setUser((prev: any) => (prev?.id === next.id ? prev : next))
+        if (userRef.current?.id !== next.id) userRef.current = next
         setAuthLoading(false)
       }
     })
@@ -393,7 +409,9 @@ export default function Home() {
         if (cancelled) return
         if (data.memberships && data.memberships.length > 0) {
           setAllGroups(data.memberships)
-          const m = data.memberships[0]
+          // Keep the hospital this person picked last time (saved by switchGroup), if they still belong to it.
+          const saved = readChosenGroup(user.id)
+          const m = data.memberships.find((x: any) => x.group_id === saved) || data.memberships[0]
           setUserRole(m.role)
           setUserGroupId(m.group_id)
           setUserGroupName(m.group?.name || null)
@@ -565,6 +583,7 @@ export default function Home() {
   }
 
   function switchGroup(membership: any) {
+    saveChosenGroup(user?.id, membership.group_id)
     setUserRole(membership.role)
     setUserGroupId(membership.group_id)
     setUserGroupName(membership.group?.name || null)
@@ -611,6 +630,7 @@ export default function Home() {
         return
       }
       if (data.group) {
+        saveChosenGroup(user.id, data.group.id)
         setUserRole('owner')
         setUserGroupId(data.group.id)
         setUserGroupName(data.group.name)
