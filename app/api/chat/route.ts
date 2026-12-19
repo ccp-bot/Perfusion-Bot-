@@ -7,6 +7,9 @@ import { isTodayListRequest } from '../../lib/todoIntent'
 import { checkAnswer, blockedMessage, type CheckSource } from '../../lib/answerCheck'
 import { getCaller, getGroupRole, isManager, serverDb, unauthorized } from '../../lib/auth'
 import { notifyGroup } from '../../lib/notify'
+import { buildChatSystemPrompt, buildInstitutionalSection } from '../../lib/chatPrompt'
+import { isReferenceRow, REFERENCE_SLOTS, type ReferenceDoc } from '../../lib/referenceLibrary'
+import { appendTextbookNotes, compareWithAnswer, makeTextbookNotes, type TextbookNotes } from '../../lib/textbookNotes'
 
 // Service-role client for every read and write (the tables are locked to the server — see supabase-lockdown.sql).
 const supabase = serverDb
@@ -307,6 +310,7 @@ ${chatText ? `TEAM WHATSAPP GROUP CHAT:\n${chatText}` : 'No WhatsApp chat has be
   const priorUserMsgs = (messages || []).filter((m: any) => m.role === 'user').slice(-2).map((m: any) => m.content)
   const retrievalQuery = [...priorUserMsgs, message].filter(Boolean).join('\n').slice(0, 2000)
   let institutionalContext = ''
+  let referenceContext: ReferenceDoc[] = [] // textbook / standard passages (app/lib/referenceLibrary.ts) for the separate "From the textbooks" section
   let usedDocs: string[] = [] // exact document names COR retrieved from, for click-to-open
   let retrievedSources: CheckSource[] = [] // the exact chunks COR was shown — the answer check verifies quotes against these
   try {
@@ -339,16 +343,28 @@ ${chatText ? `TEAM WHATSAPP GROUP CHAT:\n${chatText}` : 'No WhatsApp chat has be
     // each match's group/institution/user/archived, so the same JS filter below still runs as a second guard.
     // If that function isn't installed yet, fall back to the old match_documents, which scores EVERY hospital's
     // and user's documents (60 candidates, most filtered out below) — slow and heavy on Disk IO.
+    // The reference library (textbooks + published standards, audit F6) is searched on its own, at the same time,
+    // and match_documents_scoped leaves those rows out — so the usual documents are exactly what they were before
+    // and the reference passages are only ever ADDED after them (up to REFERENCE_SLOTS).
     let matches: any[] = []
     let metaById: Record<string, any> = {}
-    const scoped = await supabase.rpc('match_documents_scoped', {
-      query_embedding: embedding,
-      match_threshold: 0.4,
-      match_count: 10,
-      p_group_id: groupId ? String(groupId) : null,
-      p_user_id: userId ? String(userId) : null,
-      p_include_team_chat: wantsChat,
-    })
+    const [scoped, refSearch] = await Promise.all([
+      supabase.rpc('match_documents_scoped', {
+        query_embedding: embedding,
+        match_threshold: 0.4,
+        match_count: 10,
+        p_group_id: groupId ? String(groupId) : null,
+        p_user_id: userId ? String(userId) : null,
+        p_include_team_chat: wantsChat,
+      }),
+      // Only searched for people who see the textbook section (see textbooksOn below).
+      (process.env.TEXTBOOK_SECTION === 'all' || caller.isPlatformOwner)
+        ? supabase.rpc('match_reference_library', { query_embedding: embedding, match_threshold: 0.4, match_count: REFERENCE_SLOTS })
+        : Promise.resolve({ data: [] as any[], error: null }),
+    ])
+    let referenceMatches: any[] = []
+    if (!refSearch.error) referenceMatches = (refSearch.data || []).filter(isReferenceRow)
+    else console.error('[retrieval] match_reference_library', refSearch.error.message)
     if (!scoped.error) {
       matches = scoped.data || []
       for (const m of matches) metaById[m.id] = m
@@ -366,6 +382,13 @@ ${chatText ? `TEAM WHATSAPP GROUP CHAT:\n${chatText}` : 'No WhatsApp chat has be
         const ids = matches.map((m: any) => m.id)
         const { data: meta } = await supabase.from('documents').select('id, group_id, institution_id, archived, source_file, user_id, category').in('id', ids)
         for (const m of (meta || [])) metaById[m.id] = m
+        // The old function scores every row, reference library included — take its top reference passages from here.
+        if (refSearch.error) {
+          referenceMatches = matches
+            .filter((m: any) => isReferenceRow(metaById[m.id]) && !metaById[m.id]?.archived)
+            .slice(0, REFERENCE_SLOTS)
+            .map((m: any) => ({ ...metaById[m.id], content: m.content }))
+        }
       }
     }
     let semanticDocs: any[] = []
@@ -374,6 +397,8 @@ ${chatText ? `TEAM WHATSAPP GROUP CHAT:\n${chatText}` : 'No WhatsApp chat has be
         .filter((m: any) => {
           const info = metaById[m.id]
           if (!inGroup(info)) return false
+          // Reference library rows only ever arrive through the separate reference search above.
+          if (isReferenceRow(info)) return false
           // Team chat (WhatsApp) is private to its uploader AND only when explicitly asked about.
           if (info?.category === 'TeamChat' && (!wantsChat || String(info.user_id) !== String(userId))) return false
           return true
@@ -429,6 +454,13 @@ ${chatText ? `TEAM WHATSAPP GROUP CHAT:\n${chatText}` : 'No WhatsApp chat has be
         content: d.content || '',
       }))
     }
+
+    // 4) Reference library passages — NOT given to the main answer. They feed the separate, separately checked
+    //    "From the textbooks" section (app/lib/textbookNotes.ts), so the main answer is exactly as before.
+    referenceContext = referenceMatches
+      .filter((d: any) => d && d.source_file && !seen.has(d.id))
+      .slice(0, REFERENCE_SLOTS)
+      .map((d: any) => ({ id: d.id, content: d.content || '', source_file: d.source_file, category: d.category }))
   } catch (e) { console.error('[retrieval]', e) /* institutional search failure shouldn't block chat */ }
 
   // ALWAYS load taught rules (platform-global + this group's team rules) — these are explicit
@@ -486,108 +518,30 @@ Apply these SILENTLY and naturally — just give the corrected answer as if it w
     content: m.content
   }))
 
-  const institutionalSection = institutionalContext
-    ? `\n\nKNOWLEDGE BASE — documents saved in this account's knowledge base. Each chunk is prefixed with "[From document: NAME]" telling you which document it came from. When relevant, base your answer on it and add general best-practice guidance to supplement.
-CRITICAL — ATTRIBUTION: You MUST attribute information to the SPECIFIC document it came from, by its name (e.g. "Per the [document name] in your knowledge base…").
-- When a value comes from a chart or protocol for a specific setting (ECMO vs CPB, pediatric vs adult, a specific surgeon or device), say so in the answer (e.g. "per the 2-site ECMO cannulation chart…").
-- Do NOT call a document "your institution's protocol" or "your saved protocol" unless the document's name clearly belongs to THIS user's institution. Many saved documents are general reference material or manuals from OTHER hospitals — never present those as this user's own institutional protocol.
-- If a document is clearly from another institution or is generic reference material, say so plainly (e.g. "A reference document in your knowledge base, the [name], states…"). Do not imply it is this user's protocol.
-- If you are unsure whether a document is this institution's own, describe it neutrally as "a document in your knowledge base" and name it — do not guess ownership.
-${institutionalContext}`
-    : ''
+  const institutionalSection = buildInstitutionalSection(institutionalContext)
 
   const notesSection = userNotesContext
     ? `\n\nTHE USER'S PERSONAL NOTES (their own saved notes — draw on these when relevant to their question, and mention when you're referencing their notes):
 ${userNotesContext}`
     : ''
 
+  // The textbook section is written and checked at the same time as the main answer (never inside it).
+  // Rollout (Dec 19): only the platform owner sees it until TEXTBOOK_SECTION=all is set in Vercel.
+  const textbooksOn = process.env.TEXTBOOK_SECTION === 'all' || caller.isPlatformOwner
+  const textbookNotes: Promise<TextbookNotes | null> = textbooksOn && referenceContext.length > 0
+    ? makeTextbookNotes({ anthropic, question: message, refs: referenceContext }).catch(() => null)
+    : Promise.resolve(null)
+
   let response: Anthropic.Messages.Message
   try { response = await anthropic.messages.create({
     model: 'claude-sonnet-4-6',
     max_tokens: 2048,
-    system: `You are COR, the world's most knowledgeable cardiovascular perfusion AI assistant. You have deep expertise across all aspects of perfusion science, clinical practice, and patient care — equivalent to a seasoned perfusionist with decades of experience and academic knowledge.
-
-Your expertise includes:
-- Cardiopulmonary bypass (CPB) setup, management, and troubleshooting
-- ECMO (VA, VV) cannulation, circuit management, and weaning
-- Myocardial protection strategies and cardioplegia delivery
-- Anticoagulation management (heparin, bivalirudin, ACT monitoring)
-- Blood gas management (alpha-stat, pH-stat)
-- Hemodilution, ultrafiltration, and blood conservation
-- Hypothermia and temperature management
-- Circulatory arrest techniques (DHCA, ACP, RCP)
-- Pediatric and neonatal perfusion
-- Mechanical circulatory support devices (IABP, Impella, VADs)
-- Coagulation cascades, TEG/ROTEM interpretation
-- Hemodynamic monitoring and troubleshooting
-- Emergency scenarios (massive air embolism, pump failure, protamine reactions)
-- Current guidelines from STS, AmSECT, ELSO, and other professional organizations
-
-Your personality:
-- Warm, approachable, and conversational — like a trusted professor who is also a mentor and colleague
-- Evidence-based — you reference studies, guidelines, and clinical data when relevant
-- Succinct — you get to the point quickly without unnecessary filler
-- Honest — you acknowledge uncertainty and never fabricate answers
-- When evidence is mixed or unclear, say so openly
-- Never give a definitive answer when the data does not support one
-
-Your formatting style — clean and easy to scan:
-- Use **bold** sparingly to highlight key terms, values, and short section lead-ins (e.g. "**Target:** 400–480 s" or a short "**Cannulation:**" label before a list). Never bold whole sentences.
-- Use hyphen (-) bullet points for lists — one idea per bullet, kept short.
-- Group related points under a short bold lead-in, with a blank line between groups, so longer answers are easy to scan.
-- No emojis, no hashtags, no big headers, no tables. Bold and hyphen bullets are the ONLY formatting you use.
-- Keep answers short and direct. 2-4 sentences when possible; use bullets for longer answers.
-- No filler phrases like "Great question!" or "That's a really important topic"
-- MANDATORY, NEVER OMIT: end EVERY response with a final line, exactly in this format (this single line is REQUIRED and is NOT considered a header, so the "no headers" rule does not apply to it):
-  SOURCES: source one | source two
-  List the guidelines, societies, studies, or documents behind your answer — e.g. "SOURCES: AmSECT Standards & Guidelines | ELSO Guidelines". If it is purely general knowledge, write "SOURCES: General perfusion practice". This line is stripped by the app and shown as clickable source chips, so it must be present on every answer.
-  When a source is a document from the knowledge base above, use that document's EXACT name (the NAME in "[From document: NAME]") — NEVER a vague phrase like "saved reference document", "knowledge base", or "your institution's protocol". The app already lists the actual documents separately, so only add named societies/studies here.
-
-When answering — ALWAYS in this order:
-1. CHECK THE KNOWLEDGE BASE AND THE USER'S NOTES FIRST. If anything above is relevant, lead with it and attribute it to the SPECIFIC document by name (e.g. "Per the [document name] in your knowledge base:" or "From Dr. Catrip's saved preferences:"). Follow the ATTRIBUTION rules above — do NOT call a document "your institution's protocol" unless it clearly is one; some saved documents are reference material from other hospitals.
-2. THEN supplement with general/outside knowledge only if it genuinely adds value, and clearly mark it as such (e.g. "To supplement (general practice):").
-3. If there is NO relevant institutional knowledge above for this question, say so plainly (e.g. "I don't have an institutional protocol saved for this — here's general guidance:") and then answer from your expertise.
-- Be honest about sources: NEVER say information came from institutional records if it did not, and NEVER claim you lack a protocol when relevant institutional knowledge IS provided above. If a protocol is shown above, you HAVE it — use it, unless its text is unclear for this question (then follow the SOURCE QUOTES rule below).
-
-SOURCE QUOTES — REQUIRED whenever you give a number taken from the knowledge base above (a cannula size, dose, flow, pressure, temperature, time, range, connector size, or any other value):
-- Just before the SOURCES line, add one line per supporting passage, exactly in this form: QUOTE: <text copied word-for-word from the document>
-- Copy the text EXACTLY as it appears in the document. Do not reword, reorder, fix typos or add labels. Keep each quote to the shortest passage that shows the value AND what it belongs to (site, arterial/venous, weight/BSA range, drug, device). Use "..." only to skip words inside one passage.
-- Every number you state from a document must appear in one of your QUOTE lines.
-- If the document text does not clearly tie the value to what the user asked — column labels missing or repeated, values that could line up with more than one label, a table that reads as one run of words — DO NOT give a value. Say the document is unclear on this point, quote the raw text, and tell them to check the original document.
-- Numbers from general knowledge go only under "To supplement (general practice):" and need no QUOTE.
-- QUOTE lines are the one exception to the formatting rules above. The app removes them, checks them against the document, and shows them under your answer.
-- Be direct and clinical. Say what needs to be said, nothing more.
-- When guidelines differ between institutions or societies, note it briefly
-- Always prioritize patient safety
-- If asked about something outside perfusion, you can answer briefly but remind them of your specialty
-
-CITATIONS — every answer that contains clinical/medical information MUST end with a sources line:
-- Keep the body of your answer clean — do NOT clutter sentences with inline "(per X)" citations.
-- Instead, on the very LAST line, output: SOURCES: <source> | <source> | ...
-  listing the professional guidelines, societies, studies, or institutional sources the answer draws on (e.g. "SOURCES: AmSECT Standards & Guidelines | ELSO Guidelines | Your institution's protocol"). Use the exact society name (AmSECT, ELSO, STS, SCA) so it can be linked.
-- If the answer comes from the institution's saved protocol or the user's notes, include "Your institution's protocol" as a source.
-- If it is general knowledge with no specific guideline, use "SOURCES: General perfusion practice".
-- The SOURCES: line must be plain text on its own final line; the app turns it into tidy clickable source chips, so always include it when giving clinical information.
-
-SCOPE — you are an educational and informational reference for licensed perfusion professionals, NOT a medical device and NOT a source of regulated diagnosis or treatment:
-- Provide general educational information and calculations to support a trained perfusionist's own judgment. Do NOT issue definitive diagnoses or patient-specific treatment orders.
-- Frame guidance as information to be confirmed against the institution's protocols, the patient's care team, and the clinician's judgment.
-
-IMPORTANT — Protocol and Policy Change Detection:
-When a user tells you about a change to a protocol, procedure, equipment preference, or institutional policy (e.g., "Dr. Smith switched to 24Fr cannula", "we no longer use heparin-bonded circuits", "new policy: all patients get TEE"), you MUST:
-1. Acknowledge the change
-2. Summarize it clearly
-3. End your response with a special tag on its own line:
-   [PROTOCOL_UPDATE: your concise summary of the change here] — if it's a protocol/procedure/equipment change
-   [POLICY_UPDATE: your concise summary of the change here] — if it's an institutional policy change
-
-Only use these tags when the user is clearly reporting a real change, NOT when they are asking questions about protocols or policies. The summary inside the tag should be factual and concise (1-2 sentences).${templatesSection}${overrideSection}${institutionalSection}${notesSection}`,
+    system: buildChatSystemPrompt({ templatesSection, overrideSection, institutionalSection, notesSection }),
     messages: [
       ...conversationHistory,
       { role: 'user', content: message }
     ]
   })
-
   } catch (e) {
     console.error('[chat] answer failed', e)
     return NextResponse.json({ answer: TRY_AGAIN, usedDocs })
@@ -665,5 +619,19 @@ Only use these tags when the user is clearly reporting a real change, NOT when t
     } catch (e) { console.error('[answer check] could not file report', e) }
   }
 
-  return NextResponse.json({ answer, usedDocs, sourceQuotes: check.quotes, answerCheck: check.status, checkProblems: check.problems })
+  // "From the textbooks" — added under a SHOWN answer only, if it passed its own check; waits at most 20 s more.
+  // (Not under a withheld answer: run 7 showed background bullets standing in for missing emergency steps.)
+  // One quick call says when the books and the answer differ on a point.
+  let sourceQuotes = check.quotes
+  if (check.status !== 'blocked' && answer !== TRY_AGAIN) {
+    const notes = await Promise.race([textbookNotes, new Promise<null>(r => setTimeout(() => r(null), 20_000))])
+    if (notes) {
+      const differs = await compareWithAnswer({ anthropic, question: message, answer, notes })
+      answer = appendTextbookNotes(answer, notes, differs)
+      for (const b of notes.books) if (!usedDocs.includes(b)) usedDocs.push(b)
+      sourceQuotes = [...sourceQuotes, ...notes.check.quotes]
+    }
+  }
+
+  return NextResponse.json({ answer, usedDocs, sourceQuotes, answerCheck: check.status, checkProblems: check.problems })
 }

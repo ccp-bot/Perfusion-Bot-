@@ -148,6 +148,18 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
   (ivfflat/HNSW) index. If that function is missing it falls back to match_documents (60 matches across EVERY
   hospital, filtered in JS — heavy on Disk IO). The keyword pass still reads 100 rows across hospitals and filters
   afterwards; failures log [retrieval].
+- Reference library (audit F6, app/lib/referenceLibrary.ts + app/lib/textbookNotes.ts): textbooks (category
+  'Textbook') and AmSECT standards ('Standard'), institution_id 'GLOBAL', source_file = short book name with no digits.
+  match_reference_library (supabase-match-reference-library.sql) searches them on their own; match_documents_scoped
+  leaves them out. The passages NEVER go into COR's main answer: a separate call (in parallel) writes 1-4 cited bullets
+  "From the textbooks" (CONCEPTS ONLY: own words, book + edition named, never page numbers; code removes any bullet
+  with a number or a formula, also in words; a second call removes any bullet its passage doesn't support, or that
+  copies over 10 words). It still gets the reference check, a "Published references..." caveat
+  line, and a "Note: the textbooks differ..." line when a compare call finds a conflict; added before SOURCES only
+  under a shown (not withheld) answer; otherwise dropped. Rollout: only the platform owner sees the section unless
+  Vercel env TEXTBOOK_SECTION=all. /api/document shows a textbook's citation, never its text.
+  System prompt: app/lib/chatPrompt.ts. Tests: npx tsx scripts/test-answer-check-textbooks.mts; before/after:
+  npx tsx scripts/eval-textbooks.mts (needs .env.local keys incl. SUPABASE_SERVICE_ROLE_KEY; keep results off GitHub).
 
 ## Environment Variables (in .env.local and Vercel)
 - NEXT_PUBLIC_SUPABASE_URL=https://sqnosvhrvctucmvrogev.supabase.co
@@ -156,6 +168,7 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
 - ANTHROPIC_API_KEY
 - SUPABASE_SERVICE_ROLE_KEY (server only — required for the Daily Task Assistant, usage limits, checklist uploads)
 - DEPT_TIMEZONE (optional, default America/Los_Angeles — what "today" means for daily tasks)
+- TEXTBOOK_SECTION (optional; 'all' shows the "From the textbooks" section to everyone, otherwise platform owner only)
 
 ## Mobile Apps (Capacitor 8)
 - iOS (`ios/`) and Android (`android/`) are Capacitor shells that load https://perfusion-bot.vercel.app (`capacitor.config.ts` → `server.url`), so web pushes reach both apps without a store release

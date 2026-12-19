@@ -16,6 +16,20 @@ Add new entries at the top of the right section: date — decision — why.
 
 ## Retrieval and answers
 
+- **Textbooks: own words, short quotes, always cited — in their own section** (Dec 19, audit F6): the 3,916 legacy
+  textbook + AmSECT chunks ('hospital_a', unused) become the GLOBAL reference library (category Textbook / Standard).
+  Clifton's rule: COR explains a textbook in its own words, quotes at most a sentence or two, and names the book +
+  edition like a research paper; AmSECT standards are free public PDFs and may be quoted. Five before/after runs showed
+  that mixing book passages into the main answer either let book-credited numbers skip the check or, with a strict
+  check, threw most answers away (13/16 answered twice). So the main answer is made exactly as before, and a separate
+  parallel call writes a short "From the textbooks" section that must pass the strict check on its own, or is dropped.
+  Run 7 then showed a garbled scanned formula reaching the user written out in words ("equals ... divided by"), which a
+  number check can't see. So the section is concepts only: code drops any bullet with a number or formula. Values come
+  from hospital documents; book values can come back once the books are re-loaded as clean text with page numbers.
+  Run 8: with no numbers, nothing was being checked, and 5 of 13 sections had an unsupported line. So a second call
+  now reads every bullet against its passage (supported by the book it names, same strength of wording, setting
+  labelled) and removes the ones that fail, as it does with copied bullets; if that call fails, no section.
+  Chunks carry no page numbers, so COR never gives page or chapter numbers. `app/lib/textbookNotes.ts`.
 - **Answer check before any number is shown** (Dec 18): after COR gave the chest column of a pediatric ECMO chart as
   "femoral" cannulas (a flattened PDF table), every number taken from the knowledge base must come with a word-for-word
   QUOTE from a retrieved chunk; code checks the quote and the numbers, and a second Claude pass checks each value sits
