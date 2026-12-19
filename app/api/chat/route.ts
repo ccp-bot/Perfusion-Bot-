@@ -527,7 +527,9 @@ ${userNotesContext}`
     : ''
 
   // The textbook section is written and checked at the same time as the main answer (never inside it).
-  const textbookNotes: Promise<TextbookNotes | null> = referenceContext.length > 0
+  // Rollout (Dec 19): only the platform owner sees it until TEXTBOOK_SECTION=all is set in Vercel.
+  const textbooksOn = process.env.TEXTBOOK_SECTION === 'all' || caller.isPlatformOwner
+  const textbookNotes: Promise<TextbookNotes | null> = textbooksOn && referenceContext.length > 0
     ? makeTextbookNotes({ anthropic, question: message, refs: referenceContext }).catch(() => null)
     : Promise.resolve(null)
 

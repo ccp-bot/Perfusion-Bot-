@@ -176,14 +176,27 @@ export function bookOfBullet(line: string, names: string[]): string | null {
 // never names the solution, was credited to del Nido). If a bullet names one, the named book's passage must too.
 const NAMED_TERMS = ['del nido', 'custodiol', 'htk', 'bretschneider', 'buckberg', 'st. thomas', 'st thomas', 'plegisol',
   'microplegia', 'blood cardioplegia', 'crystalloid cardioplegia', 'heparin', 'protamine', 'bivalirudin', 'argatroban',
-  'antithrombin', 'at3', 'at-iii', 'ffp', 'fresh frozen plasma', 'tranexamic', 'aminocaproic', 'aprotinin', 'nitric oxide',
+  'antithrombin', 'at3', 'at-iii', 'atiii', 'at iii', 'ffp', 'fresh frozen plasma', 'tranexamic', 'aminocaproic', 'aprotinin', 'nitric oxide',
   'milrinone', 'epinephrine', 'norepinephrine', 'vasopressin', 'phenylephrine', 'mannitol', 'albumin', 'bicarbonate',
   'calcium', 'magnesium', 'potassium', 'lidocaine', 'impella', 'cardiohelp', 'iabp', 'balloon pump', 'cell saver',
   'hemoconcentrator', 'avalon', 'crescent', 'centrifugal', 'roller pump', 'muf', 'zero-balance', 'zbuf', 'cpb', 'ecmo']
+// Different spellings of the same thing (run 12: Falter writes AT3, Hensley's ATIII, Matte AT III).
+const SYNONYMS: string[][] = [
+  ['antithrombin', 'at3', 'at-iii', 'at iii', 'atiii', 'at-3'],
+  ['ffp', 'fresh frozen plasma', 'fresh plasma'],
+  ['iabp', 'balloon pump'],
+  ['htk', 'custodiol', 'bretschneider'],
+  ['zbuf', 'zero-balance', 'zero balance'],
+  ['st. thomas', 'st thomas'],
+  ['muf', 'modified ultrafiltration'],
+  ['cpb', 'cardiopulmonary bypass', 'bypass'],
+  ['ecmo', 'ecls', 'extracorporeal life support', 'extracorporeal membrane'],
+]
 export function termsMissingFromPassage(bullet: string, passage: string): string[] {
   const b = bullet.toLowerCase(), p = passage.toLowerCase().replace(/\s+/g, ' ')
-  const has = (t: string) => new RegExp(`(^|[^a-z0-9])${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`).test(b)
-  return NAMED_TERMS.filter(t => has(t) && !p.includes(t) && !(t === 'zero-balance' && /zero[\s-]*balance/.test(p)))
+  const word = (t: string) => new RegExp(`(^|[^a-z0-9])${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`)
+  const inPassage = (t: string) => (SYNONYMS.find(g => g.includes(t)) || [t]).some(x => word(x).test(p))
+  return NAMED_TERMS.filter(t => word(t).test(b) && !inPassage(t))
 }
 
 // Reads each bullet against the passages. Returns one verdict per bullet, or null if the call failed (= drop all).
