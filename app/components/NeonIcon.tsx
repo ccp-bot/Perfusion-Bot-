@@ -54,13 +54,18 @@ const GLYPHS: Record<NeonName, Part[]> = {
   ],
 }
 
+// Glyphs drawn larger than the rest (Clifton, Dec 18: Ask icon bigger, label unchanged).
+const GLYPH_SCALE: Partial<Record<NeonName, number>> = { Ask: 1.22 }
+
 /** The bare glyph (no tile). Used in the phone tab bar for items that aren't selected. */
 export function NeonGlyph({ name, size = 22, active = false, dim = false }: { name: NeonName; size?: number; active?: boolean; dim?: boolean }) {
   const base = active ? '#ff6b76' : CYAN
   const accent = active ? '#ffffff' : RED
+  const scale = GLYPH_SCALE[name] ?? 1
   const glow = active ? 'drop-shadow(0 0 4px rgba(255,77,90,0.9))' : 'drop-shadow(0 0 3px rgba(94,234,255,0.6))'
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" style={{ filter: dim ? 'none' : glow, opacity: dim ? 0.35 : 1, display: 'block', overflow: 'visible' }}>
+      <g transform={scale === 1 ? undefined : `translate(12 12) scale(${scale}) translate(-12 -12)`}>
       {GLYPHS[name].map((p, i) => {
         if (p.tone === 'fill') return createElement(p.el, { key: i, ...p.attrs, fill: accent })
         const isHomeBody = name === 'Home' && i === 0
@@ -68,10 +73,11 @@ export function NeonGlyph({ name, size = 22, active = false, dim = false }: { na
           key: i, ...p.attrs,
           fill: isHomeBody ? (active ? 'rgba(255,77,90,0.25)' : 'rgba(94,234,255,0.22)') : 'none',
           stroke: p.tone === 'accent' ? accent : base,
-          strokeWidth: active ? 1.7 : 1.6,
+          strokeWidth: (active ? 1.7 : 1.6) / scale,
           strokeLinecap: 'square', strokeLinejoin: isHomeBody ? 'round' : 'miter',
         })
       })}
+      </g>
     </svg>
   )
 }
