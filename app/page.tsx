@@ -8,6 +8,7 @@ import TaskChecklist from './components/TaskChecklist'
 import NeonIcon, { NeonGlyph, LockBadge, NeonName } from './components/NeonIcon'
 import HomeDashboard from './components/HomeDashboard'
 import { isTodayListRequest } from './lib/todoIntent'
+import { parseTimeOffRequest } from './lib/timeOffIntent'
 import { isAndroidApp, shareFileAndroid, shareUrlAndroid, printHtmlAndroid } from './lib/nativeFile'
 import { openApiDownload } from './lib/apiDownload'
 
@@ -2135,41 +2136,24 @@ export default function Home() {
       return
     }
 
-    // Detect time-off requests (e.g., "I need Friday off", "request off April 15")
-    const timeOffMatch = input.trim().match(/(?:need|request|want|take)\s+(?:off|day off|time off).*?(\w+\s+\d{1,2}(?:,?\s*\d{4})?|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|next\s+\w+))/i)
-    if (timeOffMatch && userGroupId) {
-      const dateText = timeOffMatch[1]
+    // Detect time-off requests ("I need Friday off", "request off April 15"). Strict on purpose (app/lib/timeOffIntent.ts):
+    // only a whole-message day-off request with a real date counts, so clinical questions ("take off the clamp at
+    // 37 degrees") go to the normal answer.
+    const timeOff = userGroupId ? parseTimeOffRequest(input.trim()) : null
+    if (timeOff) {
       const userMsg = input.trim()
       setInput('')
       setMessages(prev => [...prev, { role: 'user', content: userMsg }])
-      // Try to parse the date
-      let requestDate: Date | null = null
-      const lower = dateText.toLowerCase()
-      if (lower === 'tomorrow') {
-        requestDate = new Date()
-        requestDate.setDate(requestDate.getDate() + 1)
-      } else {
-        const dayNames = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
-        const dayIdx = dayNames.indexOf(lower)
-        if (dayIdx >= 0) {
-          requestDate = new Date()
-          const today = requestDate.getDay()
-          const diff = (dayIdx - today + 7) % 7 || 7
-          requestDate.setDate(requestDate.getDate() + diff)
-        } else {
-          requestDate = new Date(dateText)
-        }
-      }
-      if (requestDate && !isNaN(requestDate.getTime())) {
-        const dateStr = formatDate(requestDate)
-        await fetch('/api/time-off', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ groupId: userGroupId, userId: user.id, userEmail: user.email, date: dateStr, reason: userMsg })
-        })
-        setMessages(prev => [...prev, { role: 'assistant', content: `Time-off request submitted for ${requestDate!.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}. Your admin will review it.` }])
-        return
-      }
+      const res = await fetch('/api/time-off', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ groupId: userGroupId, date: timeOff.date, reason: userMsg })
+      }).catch(() => null)
+      const label = timeOff.when.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })
+      setMessages(prev => [...prev, { role: 'assistant', content: res?.ok
+        ? `Time-off request submitted for ${label}. Your admin will review it.`
+        : `I couldn't submit your time-off request for ${label}. Please try again.` }])
+      return
     }
 
     // Detect schedule queries (e.g., "who's on call Saturday", "who is working tomorrow")
