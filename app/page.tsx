@@ -2371,6 +2371,9 @@ export default function Home() {
 
   // Tier 2 = linked to a hospital group (or the super owner). Tier 1 = everyone else.
   const hasFullAccess = !!userGroupId || user?.email === SUPER_OWNER_EMAIL
+  // Home (the dashboard) needs hospital data, so free users have no Home: they land on Chat.
+  const showHome = !!userGroupId
+  const navGroups = showHome ? NAV_GROUPS : NAV_GROUPS.filter(g => g.key !== 'Home')
   const isLocked = (key: string) => !hasFullAccess && !FREE_KEYS.includes(key)
   // Open a nav item: Home / Chat are views; Schedule and Charting are pages; everything else is a panel.
   function goTo(key: string) {
@@ -2389,7 +2392,7 @@ export default function Home() {
       const g = NAV_GROUPS.find(g => g.subs.some(s => s.key === activePanel))
       if (g) return g.key
     }
-    return view === 'home' ? 'Home' : 'Ask'
+    return view === 'home' && showHome ? 'Home' : 'Ask'
   })()
   const groupLocked = (g: { subs: { key: string }[]; key: string }) => g.subs.length > 0 && g.subs.every(s => isLocked(s.key))
   const subBadge = (key: string) => key === 'Equipment' ? inventoryItems.filter((inv: any) => inv.quantity <= 2).length : (unreadCounts[key] || 0)
@@ -2436,7 +2439,6 @@ export default function Home() {
           .home-date { display: none; }
           .home-says { font-size: 0.8rem !important; padding: 0.4rem 0.7rem !important; }
           .home-ring-big { display: none; }
-          .home-ring-small { display: block !important; }
           .slide-panel { position: fixed !important; top: 0 !important; left: 0 !important; bottom: 0 !important; width: 100% !important; z-index: 90 !important; }
           .chat-area { padding: calc(env(safe-area-inset-top, 0px) + 3.9rem) 0.9rem 0.5rem !important; }
           .input-bar { padding: 0.5rem 0.75rem 0.5rem !important; }
@@ -2531,7 +2533,7 @@ export default function Home() {
           </div>
         </div>
         <div style={{ padding: '0.75rem 0.5rem', flex: 1, overflowY: 'auto', minHeight: 0 }}>
-          {NAV_GROUPS.map(g => {
+          {navGroups.map(g => {
             const active = activeGroup === g.key
             const locked = groupLocked(g)
             return (
@@ -4113,8 +4115,7 @@ export default function Home() {
         )}
 
         <div className="chat-area" style={{ flex: 1, overflowY: 'auto', padding: '3.4rem 2rem 1rem' }}>
-          {view === 'home' && !whatsappMode ? (
-            userGroupId ? (
+          {view === 'home' && !whatsappMode && showHome ? (
               <HomeDashboard
                 groupId={userGroupId}
                 groupName={userGroupName}
@@ -4131,19 +4132,6 @@ export default function Home() {
                   else goTo('Schedule')
                 }}
               />
-            ) : (
-              <div className="idle-container" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'space-between', height: '100%', minHeight: '400px' }}>
-                <div style={{ textAlign: 'center', paddingTop: '3rem' }}>
-                  <div className="idle-title" style={{ fontSize: '1.5rem', fontWeight: '300', color: '#e2e8f0', marginBottom: '0.5rem', letterSpacing: '-0.02em' }}>Hello, I am <span style={{ color: '#e63946', fontWeight: '700' }}>COR</span></div>
-                  <div style={{ fontSize: '0.88rem', color: '#4a5568', lineHeight: '1.6' }}>Your cardiovascular perfusion assistant.<br/>Ask me anything about CPB, ECMO, or perfusion guidelines.</div>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', paddingBottom: '1rem' }}>
-                  <div className="idle-gif" style={{ width: '500px', maxWidth: '90vw', aspectRatio: '800 / 375', overflow: 'hidden' }}>
-                    <img src="/CORx3Dance.webp" alt="COR dancing" style={{ width: '100%', display: 'block' }} />
-                  </div>
-                </div>
-              </div>
-            )
           ) : (<>
           {messages.length === 0 && whatsappMode && (
             <div style={{ maxWidth: '520px', margin: '3.5rem auto 0', textAlign: 'center' }}>
@@ -4409,7 +4397,7 @@ export default function Home() {
 
         {/* PHONE TAB BAR (replaces the ☰ menu on phones) */}
         <nav className="mobile-tabbar" aria-label="Main" style={{ display: 'none', flexShrink: 0, borderTop: '1px solid rgba(255,255,255,0.08)', background: '#0d1117', padding: '0.4rem 0.25rem calc(0.4rem + env(safe-area-inset-bottom))' }}>
-          {NAV_GROUPS.map(g => {
+          {navGroups.map(g => {
             const active = activeGroup === g.key
             const locked = groupLocked(g)
             return (
