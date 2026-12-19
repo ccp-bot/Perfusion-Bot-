@@ -128,6 +128,19 @@ export function locateQuote(quote: string, sources: CheckSource[]): string | nul
   return null
 }
 
+// Text scanned from a printed book sometimes comes out as garbage ("V b1 00d = volume of blood needed ... desir ed
+// hernatrocit on CPR"). A quote like that is copied word for word, so it would pass; it must not count as evidence.
+// Flags tokens that mix letters and digits in ways real text doesn't (b1, 00d, Hct.,) or carry stray symbols.
+const OK_UNIT = /^\d+(?:\.\d+)?(?:st|nd|rd|th|fr|f|g|kg|mg|mcg|ml|l|dl|mm|cm|m|h|hr|hrs|min|s|sec|u|iu|mmhg|meq|mmol|x|c|°c|ga|lpm|kpa|%)$/i
+const OK_CHEM = /^(?:(?:[A-Z][a-z]?[\d\u2080-\u2089]*){2,}|[A-Z]{1,4}\d{1,2}|O2|q\d+h)$/ // MgSO4, PaCO2, SvO2, V1, O2, q4h (case-sensitive)
+const okMixed = (t: string) => OK_UNIT.test(t) || OK_CHEM.test(t)
+export function looksGarbled(text: string): boolean {
+  const tokens = (text || '').split(/\s+/).map(t => t.replace(/^[(\[{"'\u201C]+|[)\]}"'\u201D.,;:]+$/g, '')).filter(Boolean)
+  if (tokens.length === 0) return false
+  const junk = tokens.filter(t => (/[a-z]\d|\d[a-z]/i.test(t) && !okMixed(t)) || /[\\#|~^{}]/.test(t) || /^[a-z]\.,$/i.test(t)).length
+  return junk >= 2 || junk / tokens.length > 0.08
+}
+
 // A textbook QUOTE is evidence for the check, not a place to reproduce the book. If one runs past two sentences or
 // 50 words, only the sentence(s) holding the answer's numbers are SHOWN (the check still reads the whole quote).
 export function trimTextbookQuote(text: string, answerNumbers: string[]): string {
@@ -207,8 +220,10 @@ export function referenceClaims(body: string, refNames: string[]): { text: strin
     const book = units[i] ? namesReference(units[i], refNames) : null
     if (!book) continue
     let text = units[i]
-    if (/:\s*$/.test(units[i])) { // "Falter gives this formula:" covers the lines that follow it
-      for (let j = i + 1; j < units.length && units[j]; j++) text += '\n' + units[j]
+    if (/:\s*(?:\*\*)?\s*$/.test(units[i])) { // "Falter gives this formula:" covers what follows it (past one blank line)
+      let j = i + 1
+      if (j < units.length && !units[j]) j++
+      for (; j < units.length && units[j]; j++) text += '\n' + units[j]
     }
     out.push({ text, book })
   }
@@ -242,9 +257,13 @@ function unitNamesDoc(unit: string, docNames: string[]): boolean {
 export function precheck(args: { body: string; quotes: string[]; question: string; sources: CheckSource[]; docNames: string[] }):
   { needed: boolean; located: SourceQuote[]; problems: string[]; kbPart: string; referenceOnly: boolean } {
   const { body, quotes, question, sources, docNames } = args
-  const located: SourceQuote[] = quotes.map(text => ({ text, doc: locateQuote(text, sources) }))
   const refNames = sources.filter(s => s.kind === 'textbook' || s.kind === 'standard').map(s => s.name)
   const refSet = new Set(refNames)
+  // A garbled scan (see looksGarbled) found in a book is not evidence: it counts as a quote that wasn't found.
+  const located: SourceQuote[] = quotes.map(text => {
+    const doc = locateQuote(text, sources)
+    return { text, doc: doc && refSet.has(doc) && looksGarbled(text) ? null : doc }
+  })
   const hospitalSources = sources.filter(s => !refSet.has(s.name))
   const hospitalDocNames = docNames.filter(n => !refSet.has(n))
   const skip = new Set<string>([...numberTokens(question), ...docNames.flatMap(n => numberTokens(n))])

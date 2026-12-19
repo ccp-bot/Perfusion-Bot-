@@ -147,16 +147,28 @@ const rules = await taughtRules()
 const rows: any[] = []
 for (const q of QUESTIONS) {
   process.stdout.write(`${q} ... `)
-  const { docs, refs } = await retrieve(q)
-  const [before, after] = await Promise.all([answer(q, docs, [], rules, liveCheck), answerAfter(q, docs, refs, rules)])
-  rows.push({ q, docs: docs.map(docName), refs: refs.map(r => r.source_file), before, after })
-  console.log(`${before.check.status} -> ${after.check.status}, refs ${refs.length}, copied run ${after.copy.words}`)
+  // One retry per question (a database statement timeout killed run 3 at question 15); partial results saved as we go.
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const { docs, refs } = await retrieve(q)
+      const [before, after] = await Promise.all([answer(q, docs, [], rules, liveCheck), answerAfter(q, docs, refs, rules)])
+      rows.push({ q, docs: docs.map(docName), refs: refs.map(r => r.source_file), before, after })
+      console.log(`${before.check.status} -> ${after.check.status}${after.fellBack ? ' (fell back)' : ''}, refs ${refs.length}, copied run ${after.copy.words}`)
+      break
+    } catch (e) {
+      console.log(`attempt ${attempt} failed: ${(e as Error).message}`)
+      if (attempt === 2) rows.push({ q, docs: [], refs: [], before: null, after: null, error: (e as Error).message })
+    }
+  }
+  writeFileSync(outPath.replace(/\.md$/, '.json'), JSON.stringify(rows, null, 2))
 }
+const failed = rows.filter(r => r.error)
+rows.splice(0, rows.length, ...rows.filter(r => !r.error))
 
 const esc = (s: string) => s.replace(/\r/g, '')
 const lines: string[] = []
 lines.push(`# Textbook answers: before vs after (audit F6)`, '', `Run ${new Date().toISOString()} · hospital group ${groupId} · model claude-sonnet-4-6 · ${QUESTIONS.length} questions`, '')
-lines.push('| # | Question | Reference passages added | Check before (live) | Check after (this branch) | Longest copied run (words) | Textbook quote lengths (words) |', '|---|---|---|---|---|---|---|')
+lines.push('| # | Question | Reference passages added | Check before (live) | Check after (this branch, as shown to the user) | Longest copied run (words) | Textbook quote lengths (words) |', '|---|---|---|---|---|---|---|')
 rows.forEach((r, i) => lines.push(`| ${i + 1} | ${r.q} | ${r.refs.length ? r.refs.join('; ') : '(none)'} | ${r.before.check.status} | ${r.after.check.status}${r.after.check.repaired ? ' (after one repair)' : ''}${r.after.fellBack ? ' (textbook answer withheld, answered without textbooks)' : ''} | ${r.after.copy.words} | ${r.after.tbQuoteWords.join(', ') || '-'} |`))
 rows.forEach((r, i) => {
   lines.push('', `## ${i + 1}. ${r.q}`, '', `Documents (same in both): ${r.docs.join('; ') || '(none)'}`, `Reference passages (after only): ${r.refs.join('; ') || '(none)'}`, '')
@@ -167,6 +179,7 @@ rows.forEach((r, i) => {
   }
   if (r.after.copy.words) lines.push(`Longest run copied from a textbook in AFTER: ${r.after.copy.words} words (${r.after.copy.doc}): "${r.after.copy.sample}"`)
 })
+if (failed.length) lines.push('', `Not run (errors): ${failed.map(f => `${f.q} — ${f.error}`).join('; ')}`)
 writeFileSync(outPath, lines.join('\n'))
 writeFileSync(outPath.replace(/\.md$/, '.json'), JSON.stringify(rows, null, 2))
 console.log(`\nWrote ${outPath}`)
