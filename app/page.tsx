@@ -2499,7 +2499,7 @@ export default function Home() {
           .profile-shade { background: rgba(0,0,0,0.55); }
           .pm-item, .pm-hosp { padding: 0.7rem 0.8rem !important; font-size: 0.95rem !important; }
           .mobile-hamburger { display: flex !important; }
-          .mobile-org { display: block !important; }
+          /* Hospital name is not shown in the phone top bar (Clifton, Dec 19): it lives in the profile menu */
           .mobile-tabbar { display: flex !important; }
           .home-grid { grid-template-columns: minmax(0, 1fr) !important; }
           .home-secondary { display: none !important; }
