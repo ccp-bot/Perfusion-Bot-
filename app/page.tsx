@@ -2513,7 +2513,7 @@ export default function Home() {
           .input-bar { padding: 0.5rem 0.75rem 0.5rem !important; }
           .input-wrapper { max-width: 100% !important; }
           .msg-max-width { max-width: 85% !important; font-size: 1rem !important; }
-          .idle-gif { width: 280px !important; }
+          .idle-gif { width: 340px !important; }
           .idle-container { min-height: 300px !important; }
           .idle-title { font-size: 1.2rem !important; }
         }
@@ -4223,8 +4223,8 @@ export default function Home() {
                 <div style={{ fontSize: '0.88rem', color: '#4a5568', lineHeight: '1.6' }}>Your cardiovascular perfusion assistant.<br/>Ask me anything about CPB, ECMO, or perfusion guidelines.</div>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', paddingBottom: '1rem' }}>
-                <div className="idle-gif" style={{ width: '500px', maxWidth: '90vw', aspectRatio: '800 / 375', overflow: 'hidden' }}>
-                  <img src="/CORx3Dance.webp" alt="COR dancing" style={{ width: '100%', display: 'block' }} />
+                <div className="idle-gif" style={{ width: '560px', maxWidth: '92vw', aspectRatio: '848 / 480', overflow: 'hidden' }}>
+                  <img src="/cor-team-loop.webp" alt="COR, COR-H and COR-T run in, dance and run off" style={{ width: '100%', display: 'block' }} />
                 </div>
               </div>
             </div>
