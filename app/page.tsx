@@ -2517,6 +2517,18 @@ export default function Home() {
           .idle-loop { width: max(100%, 640px) !important; height: auto !important; }
           .idle-container { min-height: 300px !important; }
           .idle-title { font-size: 1.2rem !important; }
+          /* Header row starts after the avatar: the hospital name shrinks (…) instead of sliding under the avatar or the title */
+          .top-actions { left: calc(0.9rem + 42px + 0.6rem) !important; }
+          .top-actions button { flex-shrink: 0; }
+          /* Solid band behind the avatar + header buttons, so chat bubbles scroll under it instead of showing through */
+          .mobile-topband { display: block !important; }
+        }
+        /* Phone with the keyboard up (the app shrinks to the space above it): nothing gets squeezed.
+           The idle screen keeps only the title; the robots come back when the keyboard closes. */
+        @media (max-width: 768px) and (max-height: 620px) {
+          .idle-gif, .idle-sub { display: none !important; }
+          .idle-container { min-height: 0 !important; justify-content: flex-start !important; }
+          .idle-head { padding-top: 0.5rem !important; }
         }
       `}</style>
 
@@ -4169,10 +4181,11 @@ export default function Home() {
         </button>
 
         {/* NEW CHAT — start a fresh conversation (only when a chat is in progress) */}
+        <div className="mobile-topband" aria-hidden="true" style={{ display: 'none', position: 'absolute', top: 0, left: 0, right: 0, height: 'calc(3.4rem + env(safe-area-inset-top))', background: 'linear-gradient(#080b12 82%, rgba(8,11,18,0))', zIndex: 39, pointerEvents: 'none' }} />
         {/* TOP RIGHT: hospital name (phone only, like the mockup) · WhatsApp (owner) · New chat */}
-        <div style={{ position: 'absolute', top: 'calc(0.6rem + env(safe-area-inset-top))', right: 'calc(0.9rem + env(safe-area-inset-right))', zIndex: 50, display: 'flex', alignItems: 'center', gap: '0.5rem', minHeight: '42px' }}>
+        <div className="top-actions" style={{ position: 'absolute', top: 'calc(0.6rem + env(safe-area-inset-top))', right: 'calc(0.9rem + env(safe-area-inset-right))', zIndex: 50, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '0.5rem', minHeight: '42px' }}>
           {userGroupName && (
-            <span className="mobile-org" style={{ display: 'none', fontSize: '0.68rem', fontWeight: 500, letterSpacing: '0.14em', textTransform: 'uppercase', color: '#8b97a8', maxWidth: '36vw', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{userGroupName.replace(/\s+perfusion$/i, '')}</span>
+            <span className="mobile-org" style={{ display: 'none', fontSize: '0.68rem', fontWeight: 500, letterSpacing: '0.14em', textTransform: 'uppercase', color: '#8b97a8', maxWidth: '36vw', minWidth: 0, flexShrink: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{userGroupName.replace(/\s+perfusion$/i, '')}</span>
           )}
           {user?.email === SUPER_OWNER_EMAIL && userGroupId && (
             <button onClick={() => { setWhatsappMode(m => !m); setMessages([]); setActivePanel(null) }} title="Talk only about your WhatsApp group chat (private to you)" style={{ padding: '0.4rem 0.8rem', borderRadius: '10px', background: whatsappMode ? '#25D366' : '#161b24', border: `1px solid ${whatsappMode ? '#25D366' : 'rgba(255,255,255,0.14)'}`, boxShadow: '0 2px 10px rgba(0,0,0,0.4)', cursor: 'pointer', color: whatsappMode ? '#062b16' : '#cbd5e1', fontSize: '0.78rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.35rem' }}>&#128172; {whatsappMode ? 'WhatsApp: ON' : 'WhatsApp'}</button>
@@ -4219,12 +4232,12 @@ export default function Home() {
           )}
           {messages.length === 0 && !whatsappMode && (
             <div className="idle-container" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'space-between', height: '100%', minHeight: '400px' }}>
-              <div style={{ textAlign: 'center', paddingTop: '3rem' }}>
+              <div className="idle-head" style={{ textAlign: 'center', paddingTop: '3rem', flexShrink: 0 }}>
                 <div className="idle-title" style={{ fontSize: '1.5rem', fontWeight: '300', color: '#e2e8f0', marginBottom: '0.5rem', letterSpacing: '-0.02em' }}>Hello, I am <span style={{ color: '#e63946', fontWeight: '700' }}>COR</span></div>
-                <div style={{ fontSize: '0.88rem', color: '#4a5568', lineHeight: '1.6' }}>Your cardiovascular perfusion assistant.<br/>Ask me anything about CPB, ECMO, or perfusion guidelines.</div>
+                <div className="idle-sub" style={{ fontSize: '0.88rem', color: '#4a5568', lineHeight: '1.6' }}>Your cardiovascular perfusion assistant.<br/>Ask me anything about CPB, ECMO, or perfusion guidelines.</div>
               </div>
               {/* Full-bleed strip: the loop is a wide Kling shot (bots small in the middle); it is always at least as wide as the column, so they run in from and off past the screen edge */}
-              <div className="idle-gif" style={{ alignSelf: 'stretch', margin: '0 -2rem 1rem', overflow: 'hidden', display: 'block' }}>
+              <div className="idle-gif" style={{ alignSelf: 'stretch', flexShrink: 0, margin: '0 -2rem 1rem', overflow: 'hidden', display: 'block' }}>
                 <img className="idle-loop" src="/cor-team-loop.webp" width={1464} height={342} alt="COR, COR-H and COR-T run in, dance and run off" style={{ width: 'max(100%, 1270px)', height: 'auto', maxWidth: 'none', display: 'block', marginLeft: '50%', transform: 'translateX(-50%)' }} />
               </div>
             </div>
