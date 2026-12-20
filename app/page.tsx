@@ -2513,7 +2513,8 @@ export default function Home() {
           .input-bar { padding: 0.5rem 0.75rem 0.5rem !important; }
           .input-wrapper { max-width: 100% !important; }
           .msg-max-width { max-width: 85% !important; font-size: 1rem !important; }
-          .idle-gif { width: 280px !important; }
+          .idle-gif { margin: 0 -0.9rem 0.5rem !important; }
+          .idle-loop { width: max(100%, 780px) !important; }
           .idle-container { min-height: 300px !important; }
           .idle-title { font-size: 1.2rem !important; }
         }
@@ -4222,10 +4223,9 @@ export default function Home() {
                 <div className="idle-title" style={{ fontSize: '1.5rem', fontWeight: '300', color: '#e2e8f0', marginBottom: '0.5rem', letterSpacing: '-0.02em' }}>Hello, I am <span style={{ color: '#e63946', fontWeight: '700' }}>COR</span></div>
                 <div style={{ fontSize: '0.88rem', color: '#4a5568', lineHeight: '1.6' }}>Your cardiovascular perfusion assistant.<br/>Ask me anything about CPB, ECMO, or perfusion guidelines.</div>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', paddingBottom: '1rem' }}>
-                <div className="idle-gif" style={{ width: '500px', maxWidth: '90vw', aspectRatio: '800 / 375', overflow: 'hidden' }}>
-                  <img src="/CORx3Dance.webp" alt="COR dancing" style={{ width: '100%', display: 'block' }} />
-                </div>
+              {/* Full-bleed strip: the loop is a wide Kling shot (bots small in the middle); it is always at least as wide as the column, so they run in from and off past the screen edge */}
+              <div className="idle-gif" style={{ alignSelf: 'stretch', margin: '0 -2rem 1rem', overflow: 'hidden', display: 'flex', justifyContent: 'center' }}>
+                <img className="idle-loop" src="/cor-team-loop.webp" alt="COR, COR-H and COR-T run in, dance and run off" style={{ width: 'max(100%, 1270px)', height: 'auto', aspectRatio: '1464 / 342', maxWidth: 'none', flexShrink: 0, display: 'block' }} />
               </div>
             </div>
           )}
