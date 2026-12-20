@@ -4316,7 +4316,7 @@ export default function Home() {
           ))}
           {loading && (
             <div style={{ display: 'flex', alignItems: 'center', marginBottom: '0.75rem', paddingLeft: '2px' }}>
-              <CorThinking />
+              <CorThinking robot={false} />
             </div>
           )}
           </>)}
