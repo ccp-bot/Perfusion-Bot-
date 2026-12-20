@@ -2514,7 +2514,7 @@ export default function Home() {
           .input-wrapper { max-width: 100% !important; }
           .msg-max-width { max-width: 85% !important; font-size: 1rem !important; }
           .idle-gif { margin: 0 -0.9rem 0.5rem !important; }
-          .idle-loop { width: max(100%, 780px) !important; }
+          .idle-loop { width: max(100%, 640px) !important; height: auto !important; }
           .idle-container { min-height: 300px !important; }
           .idle-title { font-size: 1.2rem !important; }
         }
@@ -4224,8 +4224,8 @@ export default function Home() {
                 <div style={{ fontSize: '0.88rem', color: '#4a5568', lineHeight: '1.6' }}>Your cardiovascular perfusion assistant.<br/>Ask me anything about CPB, ECMO, or perfusion guidelines.</div>
               </div>
               {/* Full-bleed strip: the loop is a wide Kling shot (bots small in the middle); it is always at least as wide as the column, so they run in from and off past the screen edge */}
-              <div className="idle-gif" style={{ alignSelf: 'stretch', margin: '0 -2rem 1rem', overflow: 'hidden', display: 'flex', justifyContent: 'center' }}>
-                <img className="idle-loop" src="/cor-team-loop.webp" alt="COR, COR-H and COR-T run in, dance and run off" style={{ width: 'max(100%, 1270px)', height: 'auto', aspectRatio: '1464 / 342', maxWidth: 'none', flexShrink: 0, display: 'block' }} />
+              <div className="idle-gif" style={{ alignSelf: 'stretch', margin: '0 -2rem 1rem', overflow: 'hidden', display: 'block' }}>
+                <img className="idle-loop" src="/cor-team-loop.webp" width={1464} height={342} alt="COR, COR-H and COR-T run in, dance and run off" style={{ width: 'max(100%, 1270px)', height: 'auto', maxWidth: 'none', display: 'block', marginLeft: '50%', transform: 'translateX(-50%)' }} />
               </div>
             </div>
           )}
@@ -4316,7 +4316,7 @@ export default function Home() {
           ))}
           {loading && (
             <div style={{ display: 'flex', alignItems: 'center', marginBottom: '0.75rem', paddingLeft: '2px' }}>
-              <CorThinking />
+              <CorThinking robot={false} />
             </div>
           )}
           </>)}
