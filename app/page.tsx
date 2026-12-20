@@ -2513,7 +2513,7 @@ export default function Home() {
           .input-bar { padding: 0.5rem 0.75rem 0.5rem !important; }
           .input-wrapper { max-width: 100% !important; }
           .msg-max-width { max-width: 85% !important; font-size: 1rem !important; }
-          .idle-gif { width: 340px !important; }
+          .idle-gif { height: 210px !important; margin: 0 -0.9rem 0.5rem !important; }
           .idle-container { min-height: 300px !important; }
           .idle-title { font-size: 1.2rem !important; }
         }
@@ -4222,10 +4222,9 @@ export default function Home() {
                 <div className="idle-title" style={{ fontSize: '1.5rem', fontWeight: '300', color: '#e2e8f0', marginBottom: '0.5rem', letterSpacing: '-0.02em' }}>Hello, I am <span style={{ color: '#e63946', fontWeight: '700' }}>COR</span></div>
                 <div style={{ fontSize: '0.88rem', color: '#4a5568', lineHeight: '1.6' }}>Your cardiovascular perfusion assistant.<br/>Ask me anything about CPB, ECMO, or perfusion guidelines.</div>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', paddingBottom: '1rem' }}>
-                <div className="idle-gif" style={{ width: '560px', maxWidth: '92vw', aspectRatio: '848 / 480', overflow: 'hidden' }}>
-                  <img src="/cor-team-loop.webp" alt="COR, COR-H and COR-T run in, dance and run off" style={{ width: '100%', display: 'block' }} />
-                </div>
+              {/* Full-bleed strip: the loop is a wide canvas (4x the robot shot) so the bots run in from, and off past, the screen edge */}
+              <div className="idle-gif" style={{ alignSelf: 'stretch', margin: '0 -2rem 1rem', height: '317px', overflow: 'hidden', display: 'flex', justifyContent: 'center' }}>
+                <img src="/cor-team-loop.webp" alt="COR, COR-H and COR-T run in, dance and run off" style={{ height: '100%', width: 'auto', maxWidth: 'none', flexShrink: 0, display: 'block' }} />
               </div>
             </div>
           )}
