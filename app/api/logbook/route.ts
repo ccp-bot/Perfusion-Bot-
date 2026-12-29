@@ -17,6 +17,8 @@ export async function GET(req: NextRequest) {
     if (category) q = q.eq('category', category)
     if (groupId) q = q.or(`group_id.eq.${groupId},user_id.eq.${userId}`)
     else q = q.eq('user_id', userId)
+    // A WhatsApp / team chat export is private to the person who uploaded it, even inside their hospital.
+    q = q.or(`category.is.null,category.neq.TeamChat,user_id.eq.${userId}`)
     return q
   }
 

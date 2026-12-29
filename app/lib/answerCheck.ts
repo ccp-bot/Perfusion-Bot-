@@ -376,7 +376,7 @@ Reply with JSON only, no other text: {"pass": true or false, "problems": ["short
     }, { timeout: 30_000, maxRetries: 0 })
     const text = res.content.flatMap(b => (b.type === 'text' ? [b.text] : [])).join('')
     const json = text.match(/\{[\s\S]*\}/)
-    if (!json) { console.error('[answer check] verifier gave no JSON', { stop: res.stop_reason, text: text.slice(0, 300) }); return null }
+    if (!json) { console.error('[answer check] verifier gave no JSON', { stop: res.stop_reason, chars: text.length }); return null }
     const parsed = JSON.parse(json[0])
     if (typeof parsed.pass !== 'boolean') return null
     const problems = Array.isArray(parsed.problems) ? (parsed.problems as unknown[]).map(p => String(p)).filter(Boolean).slice(0, 5) : []

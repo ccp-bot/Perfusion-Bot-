@@ -292,7 +292,7 @@ export default function Home() {
   const [caseFolder, setCaseFolder] = useState('')
   const [caseFolderOpen, setCaseFolderOpen] = useState(false)
   const [expandedSources, setExpandedSources] = useState<Set<number>>(new Set())
-  const [viewingDoc, setViewingDoc] = useState<{ name: string; content: string; loading: boolean; error?: string; fileUrl?: string | null } | null>(null)
+  const [viewingDoc, setViewingDoc] = useState<{ name: string; content: string; loading: boolean; error?: string; fileUrl?: string | null; category?: string | null } | null>(null)
   const [dragOverFolder, setDragOverFolder] = useState<string | null>(null)
   const [draggingCaseId, setDraggingCaseId] = useState<number | null>(null)
   const [caseNote, setCaseNote] = useState('')
@@ -1012,7 +1012,7 @@ export default function Home() {
       if (!res.ok || data.error) { setViewingDoc({ name, content: '', loading: false, error: data.error || 'Could not open this document.' }); return }
       // Collapse the excessive blank lines that text extraction adds between every line.
       const clean = (data.content || '').replace(/[ \t]+\n/g, '\n').replace(/\n{2,}/g, '\n').trim()
-      setViewingDoc({ name, content: clean || '(empty document)', fileUrl: data.fileUrl || null, loading: false })
+      setViewingDoc({ name, content: clean || '(empty document)', fileUrl: data.fileUrl || null, category: data.category || null, loading: false })
     } catch { setViewingDoc({ name, content: '', loading: false, error: 'Could not open this document.' }) }
   }
 
@@ -3119,7 +3119,7 @@ export default function Home() {
                               <div style={{ fontSize: '0.64rem', color: '#22c55e', marginTop: '3px' }}>&#127760; Global · {d.chunks} section{d.chunks !== 1 ? 's' : ''} indexed</div>
                             </div>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', alignItems: 'flex-end', flexShrink: 0 }}>
-                              {d.file_path && <button onClick={() => window.open(d.file_path, '_blank')} style={{ padding: '0.3rem 0.7rem', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)', color: '#94a3b8', fontSize: '0.7rem', cursor: 'pointer' }}>Open</button>}
+                              {d.file_path && <button onClick={() => openDocument(d.source_file)} style={{ padding: '0.3rem 0.7rem', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.04)', color: '#94a3b8', fontSize: '0.7rem', cursor: 'pointer' }}>Open</button>}
                               <button onClick={() => deleteGlobalDoc(d.source_file)} style={{ background: 'transparent', border: 'none', color: '#4a5568', fontSize: '0.7rem', cursor: 'pointer', opacity: 0.7 }}>&#10005; Delete</button>
                             </div>
                           </div>
@@ -4697,9 +4697,11 @@ export default function Home() {
               if (url) {
                 if (['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)) return <div style={{ padding: '1rem', overflowY: 'auto' }}><img src={url} alt={viewingDoc.name} style={{ maxWidth: '100%', borderRadius: '8px' }} /></div>
                 if (ext === 'pdf') return <iframe src={url} title={viewingDoc.name} style={{ width: '100%', height: '70vh', border: 'none', background: '#fff' }} />
-                if (['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].includes(ext)) return <iframe src={`https://view.officeapps.live.com/op/view.aspx?src=${encodeURIComponent(url)}`} title={viewingDoc.name} style={{ width: '100%', height: '70vh', border: 'none', background: '#fff' }} />
+                // Microsoft's viewer downloads the file, so it is only used for shared reference documents. Anything that could
+                // hold case details (logbook, case notes, notes, team chat) shows COR's own text instead, with a Download link.
+                if (['Protocol', 'Policy', 'Equipment', 'Standard'].includes(viewingDoc.category || '') && ['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx'].includes(ext)) return <iframe src={`https://view.officeapps.live.com/op/view.aspx?src=${encodeURIComponent(url)}`} title={viewingDoc.name} style={{ width: '100%', height: '70vh', border: 'none', background: '#fff' }} />
               }
-              // No stored original (older upload) — show the clean extracted text.
+              // No stored original (older upload), or no in-app preview for it — show the clean extracted text.
               return <div style={{ padding: '1.1rem 1.25rem', overflowY: 'auto', fontSize: '0.82rem', color: '#cbd5e1', lineHeight: 1.65, whiteSpace: 'pre-wrap' }}>{viewingDoc.content}</div>
             })()}
           </div>

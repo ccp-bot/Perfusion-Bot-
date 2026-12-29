@@ -90,7 +90,7 @@ export async function makeTextbookNotes(args: { anthropic: Anthropic; question: 
 // Same, with the reason a section wasn't made (for logs and the eval).
 export async function makeTextbookNotesDetailed(args: { anthropic: Anthropic; question: string; refs: ReferenceDoc[] }): Promise<TextbookNotesResult> {
   const { anthropic, question, refs } = args
-  const none = (reason: string): TextbookNotesResult => { if (refs.length) console.warn('[textbook notes] none:', reason); return { notes: null, reason } }
+  const none = (reason: string): TextbookNotesResult => { if (refs.length) console.warn('[textbook notes] none:', reason.split(':')[0]); return { notes: null, reason } }
   if (refs.length === 0) return { notes: null, reason: 'no passages' }
   let raw = ''
   try {
@@ -111,7 +111,7 @@ export async function makeTextbookNotesDetailed(args: { anthropic: Anthropic; qu
   // Concepts only (run 7, Dec 19): a garbled scanned formula reached a user written out in words, which the number
   // check can't see. So any bullet with a number, a formula (also in words) or a QUOTE line is removed; the rest is kept.
   const kept = keepConceptBullets(raw)
-  if (kept.dropped > 0) console.warn('[textbook notes] removed bullets with numbers or formulas', kept.removed)
+  if (kept.dropped > 0) console.warn('[textbook notes] removed bullets with numbers or formulas', kept.dropped)
   if (kept.removed.some(isWarningBullet)) return none(`a warning or disagreement had a number in it, so no section: ${kept.removed.filter(isWarningBullet).join(' / ').slice(0, 300)}`)
   let items = kept.text.split('\n').filter(l => /^\s*[-*\u2022]\s+/.test(l))
   if (items.length === 0) return none(`every bullet had a number or formula (${kept.dropped} removed)`)
@@ -134,12 +134,12 @@ export async function makeTextbookNotesDetailed(args: { anthropic: Anthropic; qu
   const unsupported = items.flatMap((b, i) => (judged[i]?.ok ? [] : [`${b.slice(0, 160)} (${judged[i]?.why || 'unsupported'})`]))
   if (items.some((b, i) => !judged[i]?.ok && isWarningBullet(b))) return none(`a warning or disagreement could not be confirmed, so no section: ${unsupported.join(' / ')}`)
   items = items.filter((_, i) => judged[i]?.ok)
-  if (unsupported.length) console.warn('[textbook notes] removed unsupported bullets', unsupported)
+  if (unsupported.length) console.warn('[textbook notes] removed unsupported bullets', unsupported.length)
   if (items.length === 0) return none(`no bullet was fully supported by the passages: ${unsupported.join(' / ')}`)
   const { body, check } = await checkAnswer({ anthropic, answerWithQuotes: items.join('\n'), question, sources, docNames: names })
   // Only a section that passed is shown. With numbers removed it should be not_needed; anything else -> dropped.
   if (check.status !== 'verified' && check.status !== 'not_needed') {
-    console.warn('[textbook notes] dropped', { status: check.status, problems: check.problems })
+    console.warn('[textbook notes] dropped', { status: check.status, problems: check.problems.length })
     return { notes: null, reason: `check ${check.status}: ${check.problems.join(' ') || '(no detail)'}` }
   }
   const bullets = body.split('\n').filter(l => !/^\s*SOURCES?\s*:/i.test(l)).join('\n').trim()

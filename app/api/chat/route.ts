@@ -604,7 +604,7 @@ ${userNotesContext}`
   if (check.status === 'blocked') {
     const withheld = answer
     answer = blockedMessage(check, usedDocs)
-    console.warn('[answer check] blocked', { groupId, problems: check.problems })
+    console.warn('[answer check] blocked', { groupId, problems: check.problems.length })
     try {
       await admin.from('reports').insert({
         user_id: userId || null,

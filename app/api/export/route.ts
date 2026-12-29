@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
     .eq('category', category)
     .order('created_at', { ascending: false })
 
-  if (category === 'Case Notes') {
+  if (category === 'Case Notes' || category === 'TeamChat') {
     // Personal — only user's own
     query = query.eq('user_id', userId)
   } else if (groupId) {
