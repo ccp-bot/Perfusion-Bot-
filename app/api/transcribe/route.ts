@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCaller, unauthorized } from '../../lib/auth'
 import OpenAI from 'openai'
+import { audited } from '../../lib/accessLog'
 
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY!, timeout: 60_000, maxRetries: 1 })
 
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   // Signed-in users only (each call costs money).
   if (!(await getCaller(req))) return unauthorized()
   const formData = await req.formData()
@@ -26,3 +27,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: err.message || 'Transcription failed' }, { status: 500 })
   }
 }
+
+// Every request here goes into the access record (app/lib/accessLog.ts).
+export const POST = audited('voice', handlePOST, 'view')

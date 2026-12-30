@@ -2,6 +2,8 @@
 
 import { useState, useEffect } from 'react'
 import { supabase } from '../lib/supabase'
+import { twoStepNeeds } from '../lib/twoStep'
+import CodeStep from '../components/CodeStep'
 
 export default function ResetPasswordPage() {
   const [password, setPassword] = useState('')
@@ -10,6 +12,12 @@ export default function ResetPasswordPage() {
   const [success, setSuccess] = useState(false)
   const [loading, setLoading] = useState(false)
   const [sessionReady, setSessionReady] = useState(false)
+  const [needsCode, setNeedsCode] = useState(false)
+
+  // The email link alone can't change the password of an account with two-step sign-in on.
+  useEffect(() => {
+    if (sessionReady) void twoStepNeeds().then(n => setNeedsCode(n === 'code'))
+  }, [sessionReady])
 
   useEffect(() => {
     // Supabase automatically picks up the recovery token from the URL hash
@@ -80,7 +88,14 @@ export default function ResetPasswordPage() {
           </div>
         )}
 
-        {sessionReady && !success && (
+        {sessionReady && needsCode && !success && (
+          <>
+            <p style={{ color: '#94a3b8', fontSize: '0.85rem', margin: '0 0 1rem' }}>First, type the 6-digit code from your authenticator app.</p>
+            <CodeStep onDone={() => setNeedsCode(false)} />
+          </>
+        )}
+
+        {sessionReady && !needsCode && !success && (
           <>
             <input
               type="password"

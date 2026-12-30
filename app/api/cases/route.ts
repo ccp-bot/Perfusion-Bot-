@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCaller, getGroupRole, serverDb as supabase, unauthorized, forbidden } from '../../lib/auth'
+import { audited } from '../../lib/accessLog'
 
 
 // GET /api/cases?userId=xxx — list all cases for a user
 // GET /api/cases?userId=xxx&id=yyy — get a single case
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const id = searchParams.get('id')
   const caller = await getCaller(req)
@@ -34,7 +35,7 @@ export async function GET(req: NextRequest) {
 }
 
 // POST /api/cases — create a new case
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const body = await req.json()
   const caller = await getCaller(req)
   if (!caller?.id) return unauthorized()
@@ -62,7 +63,7 @@ export async function POST(req: NextRequest) {
 }
 
 // PATCH /api/cases — update a case
-export async function PATCH(req: NextRequest) {
+async function handlePATCH(req: NextRequest) {
   const body = await req.json()
   // Strip client-only fields that aren't columns on `cases` so Supabase
   // doesn't reject with "column not found" (userEmail / groupId are only
@@ -89,7 +90,7 @@ export async function PATCH(req: NextRequest) {
 }
 
 // DELETE /api/cases?id=xxx&userId=yyy
-export async function DELETE(req: NextRequest) {
+async function handleDELETE(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const id = searchParams.get('id')
   const caller = await getCaller(req)
@@ -107,3 +108,9 @@ export async function DELETE(req: NextRequest) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ success: true })
 }
+
+// Every request here goes into the access record (app/lib/accessLog.ts).
+export const GET = audited('cases', handleGET)
+export const POST = audited('cases', handlePOST)
+export const PATCH = audited('cases', handlePATCH)
+export const DELETE = audited('cases', handleDELETE)

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cor-v1'
+const CACHE_NAME = 'cor-v2'
 const PRECACHE_URLS = [
   '/',
   '/login',
@@ -27,6 +27,11 @@ self.addEventListener('activate', (event) => {
 })
 
 self.addEventListener('fetch', (event) => {
+  // Only COR's own pages and pictures may be kept on the device. Answers from /api (cases, chats, notes) and
+  // files from other addresses go straight to the network and are never stored: this could be a shared computer.
+  const url = new URL(event.request.url)
+  if (event.request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return
+
   // Network-first strategy — always try network, fall back to cache
   event.respondWith(
     fetch(event.request)

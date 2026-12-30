@@ -3,6 +3,7 @@ import OpenAI from 'openai'
 import { TIMEOUTS } from '../../lib/timeouts'
 import { getCaller, getGroupRole, isManager, serverDb as supabase, unauthorized } from '../../lib/auth'
 import { notifyGroup } from '../../lib/notify'
+import { audited } from '../../lib/accessLog'
 
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY!, timeout: TIMEOUTS.embedding, maxRetries: 1 })
 
@@ -16,7 +17,7 @@ async function embed(text: string): Promise<number[] | null> {
 
 // POST /api/teach — save a taught rule at one of three scopes
 //   scope: 'personal' | 'company' | 'global'
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   // Who is calling comes from the verified session token, not from userId / userEmail / userRole in the body.
   const caller = await getCaller(req)
   if (!caller) return unauthorized()
@@ -90,7 +91,7 @@ export async function POST(req: NextRequest) {
 }
 
 // GET /api/teach — owner lists everything taught to COR globally
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   if (!(await getCaller(req))?.isPlatformOwner) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
   const { data, error } = await supabase
     .from('documents')
@@ -103,7 +104,7 @@ export async function GET(req: NextRequest) {
 }
 
 // PATCH /api/teach { id, content?, folder? } — owner edits a global rule
-export async function PATCH(req: NextRequest) {
+async function handlePATCH(req: NextRequest) {
   if (!(await getCaller(req))?.isPlatformOwner) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
   const { id, content, folder } = await req.json()
   if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })
@@ -119,7 +120,7 @@ export async function PATCH(req: NextRequest) {
 }
 
 // DELETE /api/teach { id | folder } — owner removes a global rule, or a whole folder + its sub-folders
-export async function DELETE(req: NextRequest) {
+async function handleDELETE(req: NextRequest) {
   if (!(await getCaller(req))?.isPlatformOwner) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
   const { id, folder } = await req.json()
   if (folder) {
@@ -134,3 +135,9 @@ export async function DELETE(req: NextRequest) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ success: true })
 }
+
+// Every request here goes into the access record (app/lib/accessLog.ts).
+export const POST = audited('teach', handlePOST)
+export const GET = audited('teach', handleGET)
+export const PATCH = audited('teach', handlePATCH)
+export const DELETE = audited('teach', handleDELETE)

@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCaller, unauthorized } from '../../lib/auth'
 import Anthropic from '@anthropic-ai/sdk'
+import { audited } from '../../lib/accessLog'
 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY!, timeout: 60_000, maxRetries: 1 })
 
 // POST /api/critique — COR reviews its own answer and suggests what a perfusionist
 // might flag as wrong, so the user can tap-to-fill a report.
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   // Signed-in users only (each call costs money).
   if (!(await getCaller(req))) return unauthorized()
   const { question, answer } = await req.json()
@@ -32,3 +33,6 @@ Return ONLY a JSON array of strings. No prose, no markdown. If the answer looks 
     return NextResponse.json({ suggestions: [] })
   }
 }
+
+// Every request here goes into the access record (app/lib/accessLog.ts).
+export const POST = audited('answer-review', handlePOST, 'view')

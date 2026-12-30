@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getCaller, getGroupRole, serverDb as supabase, unauthorized, forbidden } from '../../lib/auth'
 import OpenAI from 'openai'
 import { TIMEOUTS } from '../../lib/timeouts'
+import { audited } from '../../lib/accessLog'
 
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY!, timeout: TIMEOUTS.embedding, maxRetries: 1 })
 
@@ -13,7 +14,7 @@ async function embed(text: string): Promise<number[] | null> {
 }
 
 // GET /api/notes?userId=xxx — list a user's notes (title, folder, content)
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const caller = await getCaller(req)
   if (!caller?.id) return unauthorized()
   const userId = caller.id
@@ -38,7 +39,7 @@ export async function GET(req: NextRequest) {
 }
 
 // POST /api/notes — create a text note { userId, title, body, folder }
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const caller = await getCaller(req)
   if (!caller?.id) return unauthorized()
   const userId = caller.id
@@ -72,7 +73,7 @@ export async function POST(req: NextRequest) {
 }
 
 // PATCH /api/notes — update { id, userId, title?, body?, folder? }
-export async function PATCH(req: NextRequest) {
+async function handlePATCH(req: NextRequest) {
   const caller = await getCaller(req)
   if (!caller?.id) return unauthorized()
   const userId = caller.id
@@ -93,7 +94,7 @@ export async function PATCH(req: NextRequest) {
 }
 
 // DELETE /api/notes — { id, userId }
-export async function DELETE(req: NextRequest) {
+async function handleDELETE(req: NextRequest) {
   const caller = await getCaller(req)
   if (!caller?.id) return unauthorized()
   const userId = caller.id
@@ -103,3 +104,9 @@ export async function DELETE(req: NextRequest) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ success: true })
 }
+
+// Every request here goes into the access record (app/lib/accessLog.ts).
+export const GET = audited('notes', handleGET)
+export const POST = audited('notes', handlePOST)
+export const PATCH = audited('notes', handlePATCH)
+export const DELETE = audited('notes', handleDELETE)

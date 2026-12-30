@@ -10,6 +10,7 @@ import { notifyGroup } from '../../lib/notify'
 import { buildChatSystemPrompt, buildInstitutionalSection } from '../../lib/chatPrompt'
 import { isReferenceRow, REFERENCE_SLOTS, type ReferenceDoc } from '../../lib/referenceLibrary'
 import { appendTextbookNotes, compareWithAnswer, makeTextbookNotes, type TextbookNotes } from '../../lib/textbookNotes'
+import { audited } from '../../lib/accessLog'
 
 // Service-role client for every read and write (the tables are locked to the server — see supabase-lockdown.sql).
 const supabase = serverDb
@@ -24,7 +25,7 @@ const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY!, timeout: TIMEOU
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY!, timeout: 100_000, maxRetries: 1 })
 const TRY_AGAIN = `COR couldn't finish that answer just now. Please send your question again.`
 
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const { message, messages, saveMode, category, summaryToSave, groupId: rawGroupId, caseLogMode, caseLogData, logbookFields, caseNotesFields, whatsappMode } = await req.json()
 
   // Who is asking comes from the verified session token (app/lib/auth.ts), never from userId / userEmail in the
@@ -635,3 +636,6 @@ ${userNotesContext}`
 
   return NextResponse.json({ answer, usedDocs, sourceQuotes, answerCheck: check.status, checkProblems: check.problems })
 }
+
+// Every request here goes into the access record (app/lib/accessLog.ts).
+export const POST = audited('chat', handlePOST)

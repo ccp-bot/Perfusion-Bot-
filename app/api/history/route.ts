@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCaller, serverDb as supabase, unauthorized } from '../../lib/auth'
+import { audited } from '../../lib/accessLog'
 
 
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const caller = await getCaller(req)
   if (!caller?.id) return unauthorized()
   const userId = caller.id
@@ -25,7 +26,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ conversations: data || [] })
 }
 
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const caller = await getCaller(req)
   if (!caller?.id) return unauthorized()
   const userId = caller.id
@@ -62,7 +63,7 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({ conversation: data })
 }
 
-export async function PATCH(req: NextRequest) {
+async function handlePATCH(req: NextRequest) {
   const caller = await getCaller(req)
   if (!caller?.id) return unauthorized()
   const userId = caller.id
@@ -85,7 +86,7 @@ export async function PATCH(req: NextRequest) {
   return NextResponse.json({ success: true })
 }
 
-export async function DELETE(req: NextRequest) {
+async function handleDELETE(req: NextRequest) {
   const caller = await getCaller(req)
   if (!caller?.id) return unauthorized()
   const userId = caller.id
@@ -100,3 +101,9 @@ export async function DELETE(req: NextRequest) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ success: true })
 }
+
+// Every request here goes into the access record (app/lib/accessLog.ts).
+export const GET = audited('chat-history', handleGET)
+export const POST = audited('chat-history', handlePOST)
+export const PATCH = audited('chat-history', handlePATCH)
+export const DELETE = audited('chat-history', handleDELETE)

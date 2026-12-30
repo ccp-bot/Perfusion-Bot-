@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCaller, serverDb as supabase, unauthorized, forbidden } from '../../lib/auth'
+import { audited } from '../../lib/accessLog'
 
 
 // GET /api/case-events?caseId=xxx&userId=yyy
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const caseId = searchParams.get('caseId')
   const caller = await getCaller(req)
@@ -26,7 +27,7 @@ export async function GET(req: NextRequest) {
 }
 
 // POST /api/case-events — create event
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const body = await req.json()
   const caller = await getCaller(req)
   if (!caller?.id) return unauthorized()
@@ -61,7 +62,7 @@ export async function POST(req: NextRequest) {
 }
 
 // PATCH /api/case-events — update an event (e.g. add/change its note)
-export async function PATCH(req: NextRequest) {
+async function handlePATCH(req: NextRequest) {
   const body = await req.json()
   const caller = await getCaller(req)
   if (!caller?.id) return unauthorized()
@@ -101,7 +102,7 @@ export async function PATCH(req: NextRequest) {
 }
 
 // DELETE /api/case-events?id=xxx&userId=yyy
-export async function DELETE(req: NextRequest) {
+async function handleDELETE(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const id = searchParams.get('id')
   const caller = await getCaller(req)
@@ -119,3 +120,9 @@ export async function DELETE(req: NextRequest) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ success: true })
 }
+
+// Every request here goes into the access record (app/lib/accessLog.ts).
+export const GET = audited('case-events', handleGET)
+export const POST = audited('case-events', handlePOST)
+export const PATCH = audited('case-events', handlePATCH)
+export const DELETE = audited('case-events', handleDELETE)

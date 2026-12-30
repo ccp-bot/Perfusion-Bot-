@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCaller, getGroupRole, isManager, serverDb as supabase, unauthorized, forbidden } from '../../lib/auth'
+import { audited } from '../../lib/accessLog'
 
 
 // GET /api/logbook?userId=xxx&category=yyy&groupId=zzz
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const category = searchParams.get('category')
   const groupId = searchParams.get('groupId')
@@ -36,7 +37,7 @@ export async function GET(req: NextRequest) {
 
 // POST /api/logbook — create an (empty) folder so it persists before any case is added.
 // Stored as a placeholder document (source_file '__folder__', empty content, no embedding).
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const caller = await getCaller(req)
   if (!caller?.id) return unauthorized()
   const userId = caller.id
@@ -64,7 +65,7 @@ export async function POST(req: NextRequest) {
 }
 
 // PATCH /api/logbook — append a timestamped note, OR move an entry to a folder.
-export async function PATCH(req: NextRequest) {
+async function handlePATCH(req: NextRequest) {
   const caller = await getCaller(req)
   if (!caller?.id) return unauthorized()
   const userId = caller.id
@@ -109,7 +110,7 @@ export async function PATCH(req: NextRequest) {
 }
 
 // DELETE /api/logbook
-export async function DELETE(req: NextRequest) {
+async function handleDELETE(req: NextRequest) {
   const caller = await getCaller(req)
   if (!caller?.id) return unauthorized()
   const userId = caller.id
@@ -168,3 +169,9 @@ export async function DELETE(req: NextRequest) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ success: true })
 }
+
+// Every request here goes into the access record (app/lib/accessLog.ts).
+export const GET = audited('logbook', handleGET)
+export const POST = audited('logbook', handlePOST)
+export const PATCH = audited('logbook', handlePATCH)
+export const DELETE = audited('logbook', handleDELETE)

@@ -1507,6 +1507,20 @@ export default function Home() {
     } catch { alert('Network error.') }
   }
 
+  // Owner-only: someone lost the phone with their sign-in codes.
+  async function resetTwoStep(u: any) {
+    if (!confirm(`Reset two-step sign-in for ${u.email}? Make sure it is really them asking. They can then sign in with just their password.`)) return
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'resetTwoStep', targetUserId: u.id })
+      })
+      const data = await res.json()
+      alert(!res.ok ? data.error || 'Could not reset it.' : data.removed ? 'Done. They can sign in with their password now.' : 'Two-step sign-in was not on for this person.')
+    } catch { alert('Network error.') }
+  }
+
   // Owner-only: permanently delete another user's account and data.
   async function deleteUserAccount() {
     if (!deleteUserTarget) return
@@ -2727,6 +2741,10 @@ export default function Home() {
               </>
             )}
 
+            {canManageHospital && (
+              <a role="menuitem" href={`/access-log?groupId=${encodeURIComponent(String(userGroupId || ''))}`} className="pm-item"><span className="pm-ic">&#128065;&#65039;</span>Access record</a>
+            )}
+
             {isSuperOwner && (
               <>
                 <div className="pm-sec">COR business</div>
@@ -2745,6 +2763,7 @@ export default function Home() {
             <a role="menuitem" href={userGroupId ? SHARE_COR_MAILTO : SEND_TO_CHIEF_MAILTO} className="pm-item"><span className="pm-ic">&#9993;&#65039;</span>{userGroupId ? 'Share COR with another hospital' : 'Send COR to my chief'}</a>
 
             <div className="pm-sec">Account</div>
+            <a role="menuitem" href="/two-step" className="pm-item"><span className="pm-ic">&#128272;</span>Two-step sign-in</a>
             <div style={{ display: 'flex', gap: '1rem', padding: '0.35rem 0.75rem 0.2rem', fontSize: '0.8rem' }}>
               <a href="/privacy" style={{ color: '#94a3b8' }}>Privacy</a>
               <a href="/terms" style={{ color: '#94a3b8' }}>Terms</a>
@@ -2844,7 +2863,10 @@ export default function Home() {
                         <div style={{ fontSize: '0.68rem', color: '#4a5568', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{u.email}</div>
                       </div>
                       {u.email?.toLowerCase() !== SUPER_OWNER_EMAIL && (
+                        <>
+                        <button onClick={() => resetTwoStep(u)} title="Reset two-step sign-in (lost phone)" style={{ background: 'transparent', border: 'none', color: '#6b7280', fontSize: '0.8rem', cursor: 'pointer', flexShrink: 0, padding: '2px' }}>&#128272;</button>
                         <button onClick={() => setDeleteUserTarget(u)} title="Delete user" style={{ background: 'transparent', border: 'none', color: '#6b7280', fontSize: '0.8rem', cursor: 'pointer', flexShrink: 0, padding: '2px' }}>&#128465;</button>
+                      </>
                       )}
                     </div>
                     <div style={{ fontSize: '0.63rem', color: '#4a5568', marginTop: '2px' }}>Joined {new Date(u.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</div>

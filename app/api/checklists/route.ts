@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCaller, getGroupRole, isManager, serverDb, unauthorized } from '../../lib/auth'
+import { audited } from '../../lib/accessLog'
 
 // Service-role client for table and Storage writes (server-side only). Who is calling comes from the verified
 // session token (app/lib/auth.ts), not the userId / userEmail / userRole fields the app sends.
@@ -17,7 +18,7 @@ async function managerOf(req: NextRequest, groupId: string | null | undefined) {
 const FOLDER_MARKER = '__folder__'
 
 // GET /api/checklists?groupId=xxx — list all checklist files (folder is encoded in file_name)
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const groupId = searchParams.get('groupId')
 
@@ -37,7 +38,7 @@ export async function GET(req: NextRequest) {
 }
 
 // POST /api/checklists — upload a checklist file, or create an empty folder ({ action:'createFolder' })
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const contentType = req.headers.get('content-type') || ''
 
   // JSON body = create-folder action (no file upload).
@@ -101,7 +102,7 @@ export async function POST(req: NextRequest) {
 }
 
 // DELETE /api/checklists — delete one file ({ id }) or a whole folder ({ action:'deleteFolder', folder, groupId })
-export async function DELETE(req: NextRequest) {
+async function handleDELETE(req: NextRequest) {
   const body = await req.json()
   const { id, action, folder } = body
   let groupId: string | null = body.groupId || null
@@ -148,3 +149,8 @@ export async function DELETE(req: NextRequest) {
 
   return NextResponse.json({ success: true })
 }
+
+// Every request here goes into the access record (app/lib/accessLog.ts).
+export const GET = audited('checklists', handleGET)
+export const POST = audited('checklists', handlePOST)
+export const DELETE = audited('checklists', handleDELETE)
