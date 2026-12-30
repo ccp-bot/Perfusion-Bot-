@@ -98,7 +98,7 @@ export async function POST(req: NextRequest) {
   let fileName = 'Manual Entry'
   let fileBuffer: Buffer | null = null
   let fileType = ''
-  let fileUrl: string | null = null
+  let storedPath: string | null = null // path in the private 'originals' bucket
 
   if (file) {
     fileName = file.name
@@ -190,14 +190,12 @@ export async function POST(req: NextRequest) {
   // Save the ORIGINAL file to storage so it can be viewed later (real PDF/Word/image), not just text.
   if (file && fileBuffer) {
     try {
-      await admin.storage.createBucket('originals', { public: true }).then(() => {}).catch(() => {})
+      await admin.storage.createBucket('originals', { public: false }).then(() => {}).catch(() => {})
       const safe = fileName.replace(/[^a-zA-Z0-9._-]/g, '_')
       const path = `${groupId || userId || 'x'}/${randomUUID()}-${safe}`
       const { error: upErr } = await admin.storage.from('originals').upload(path, fileBuffer, { contentType: fileType || 'application/octet-stream', upsert: true })
-      if (!upErr) {
-        const { data: pub } = admin.storage.from('originals').getPublicUrl(path)
-        fileUrl = pub?.publicUrl || null
-      }
+      // Store the path, not a link: links are signed on demand and expire (app/lib/originals.ts).
+      if (!upErr) storedPath = path
     } catch { /* storage is optional — the extracted text is still saved */ }
   }
 
@@ -230,7 +228,7 @@ export async function POST(req: NextRequest) {
       source_file: fileName,
       folder: folder || null,
       uploaded_by: userEmail || null,
-      file_path: fileUrl,
+      file_path: storedPath,
       created_at: new Date().toISOString(),
     })
 

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCaller, getGroupRole, serverDb as supabase, unauthorized, forbidden } from '../../lib/auth'
 import { referenceBook } from '../../lib/referenceLibrary'
+import { signedOriginalUrl } from '../../lib/originals'
 
 
 // GET /api/document?name=<source_file>&groupId=&userId= — reassemble a saved document's full text
@@ -29,7 +30,9 @@ export async function GET(req: NextRequest) {
 
   // Strict isolation: only platform-global docs, the user's own group, or their own personal docs.
   const visible = data.filter((d: any) =>
-    !d.archived && (
+    !d.archived &&
+    // A WhatsApp / team chat export is private to the person who uploaded it, even inside their hospital.
+    (d.category !== 'TeamChat' || (!!userId && String(d.user_id) === String(userId))) && (
       d.institution_id === 'GLOBAL' ||
       (groupId && String(d.group_id) === String(groupId)) ||
       (userId && d.user_id && String(d.user_id) === String(userId))
@@ -50,6 +53,6 @@ export async function GET(req: NextRequest) {
   }
 
   const content = visible.map((d: any) => (d.content || '').trim()).filter(Boolean).join('\n\n')
-  const fileUrl = visible.map((d: any) => d.file_path).find((u: any) => u) || null
+  const fileUrl = await signedOriginalUrl(visible.map((d: any) => d.file_path).find((u: any) => u))
   return NextResponse.json({ name, content, fileUrl, category: visible[0].category, folder: visible[0].folder })
 }

@@ -200,13 +200,6 @@ export async function POST(req: NextRequest) {
     totalSaved += chunk.length
   }
 
-  console.log('Schedule debug:', {
-    weeklyShifts: weeklyConfigs.map(c => ({ name: c.name, eligible: c.eligible })),
-    dailyShifts: dailyConfigs.map(c => ({ name: c.name, eligible: c.eligible })),
-    memberNames: members.map((m: any) => (m.name || m.email).toLowerCase()),
-    sampleDay: allDates[2] ? Object.entries(memberAssignment[allDates[2]]) : 'no data',
-  })
-
   if (totalSaved === 0) {
     return NextResponse.json({
       error: 'No entries generated. Check shift configs and eligible members.',

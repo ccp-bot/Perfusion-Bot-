@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseFetch } from '../../../lib/timeouts'
 import { createClient } from '@supabase/supabase-js'
+import { originalsPath } from '../../../lib/originals'
 
 // Uses the service-role key so it can delete the auth account itself.
 // SUPABASE_SERVICE_ROLE_KEY must be set in the environment (Vercel + .env.local).
@@ -36,9 +37,8 @@ export async function POST(req: NextRequest) {
   try {
     const { data: files } = await admin.from('documents').select('file_path').eq('user_id', userId).not('file_path', 'is', null)
     const paths = Array.from(new Set((files || [])
-      .map((f: any) => String(f.file_path || '').split('/originals/')[1])
-      .filter(Boolean)
-      .map((p: string) => decodeURIComponent(p.split('?')[0]))))
+      .map((f: any) => originalsPath(f.file_path))
+      .filter((p): p is string => !!p)))
     for (let i = 0; i < paths.length; i += 500) {
       await admin.storage.from('originals').remove(paths.slice(i, i + 500))
     }
