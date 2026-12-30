@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCaller, getGroupRole, serverDb as supabase, unauthorized } from '../../../lib/auth'
+import { audited } from '../../../lib/accessLog'
 
 // GET /api/groups/members?groupId=xxx — get all members of a group (members of that group only)
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const groupId = searchParams.get('groupId')
 
@@ -22,3 +23,6 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({ members: members || [] })
 }
+
+// Every request here goes into the access record (app/lib/accessLog.ts).
+export const GET = audited('team-members', handleGET)

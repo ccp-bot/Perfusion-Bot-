@@ -1,6 +1,7 @@
 'use client'
 
 import { supabase } from '../lib/supabase'
+import { twoStepNeeds } from '../lib/twoStep'
 import { apiTimeoutFor, timeoutSignal, withTimeout, TIMEOUTS } from '../lib/timeouts'
 
 // Adds the signed-in user's Supabase access token (Authorization: Bearer …) to every same-origin /api/ request,
@@ -57,7 +58,12 @@ async function signOutIfSessionEnded() {
   try {
     const { error } = await withTimeout(supabase.auth.getUser(), TIMEOUTS.auth, 'Checking your sign-in')
     const status = (error as { status?: number } | null)?.status
-    if (error && (status === 401 || status === 403)) await supabase.auth.signOut({ scope: 'local' })
+    if (error && (status === 401 || status === 403)) { await supabase.auth.signOut({ scope: 'local' }); return }
+    if (error) return
+    // The session is fine but the server wants the second step (app/lib/twoStep.ts).
+    const needs = await twoStepNeeds()
+    if (needs === 'code' && window.location.pathname !== '/login') window.location.href = '/login?step=code'
+    if (needs === 'setup' && window.location.pathname !== '/two-step') window.location.href = '/two-step'
   } catch { /* couldn't check — leave the session alone */ }
   finally { checkingSession = false }
 }

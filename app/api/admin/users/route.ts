@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseFetch } from '../../../lib/timeouts'
 import { createClient } from '@supabase/supabase-js'
-
-const SUPER_OWNER = 'cliftonmarschel@gmail.com'
+import { getCaller, SUPER_OWNER } from '../../../lib/auth'
+import { audited } from '../../../lib/accessLog'
 
 // Uses the service-role key to list every auth user. Owner-only.
 const admin = createClient(
@@ -12,19 +12,13 @@ const admin = createClient(
 )
 
 // GET /api/admin/users — list all users with name, tier, and signup date
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
     return NextResponse.json({ error: 'Not configured (missing service role key).' }, { status: 500 })
   }
 
   // Verify the caller is the super owner via their session token.
-  const token = req.headers.get('authorization')?.replace('Bearer ', '')
-  if (!token) return NextResponse.json({ error: 'Missing token' }, { status: 401 })
-
-  const { data: { user }, error: authErr } = await admin.auth.getUser(token)
-  if (authErr || !user || user.email?.toLowerCase() !== SUPER_OWNER) {
-    return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
-  }
+  if (!(await getCaller(req))?.isPlatformOwner) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
 
   // Pull every auth user (paginated).
   const authUsers: any[] = []
@@ -64,18 +58,12 @@ export async function GET(req: NextRequest) {
 }
 
 // DELETE /api/admin/users — owner deletes another user's account + data
-export async function DELETE(req: NextRequest) {
+async function handleDELETE(req: NextRequest) {
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
     return NextResponse.json({ error: 'Not configured (missing service role key).' }, { status: 500 })
   }
 
-  const token = req.headers.get('authorization')?.replace('Bearer ', '')
-  if (!token) return NextResponse.json({ error: 'Missing token' }, { status: 401 })
-
-  const { data: { user }, error: authErr } = await admin.auth.getUser(token)
-  if (authErr || !user || user.email?.toLowerCase() !== SUPER_OWNER) {
-    return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
-  }
+  if (!(await getCaller(req))?.isPlatformOwner) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
 
   const { targetUserId, targetEmail } = await req.json()
   if (!targetUserId) return NextResponse.json({ error: 'Missing targetUserId' }, { status: 400 })
@@ -94,3 +82,23 @@ export async function DELETE(req: NextRequest) {
 
   return NextResponse.json({ success: true })
 }
+
+// POST /api/admin/users { action: 'resetTwoStep', targetUserId } — someone lost their phone: remove their
+// authenticator so they can sign in with the password and set it up again. Owner-only.
+async function handlePOST(req: NextRequest) {
+  if (!(await getCaller(req))?.isPlatformOwner) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
+  const { action, targetUserId } = await req.json().catch(() => ({}))
+  if (action !== 'resetTwoStep' || !targetUserId) return NextResponse.json({ error: 'Missing action or targetUserId' }, { status: 400 })
+  const { data, error } = await admin.auth.admin.mfa.listFactors({ userId: targetUserId })
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  for (const f of data.factors) {
+    const { error: gone } = await admin.auth.admin.mfa.deleteFactor({ id: f.id, userId: targetUserId })
+    if (gone) return NextResponse.json({ error: gone.message }, { status: 500 })
+  }
+  return NextResponse.json({ success: true, removed: data.factors.length })
+}
+
+// Every request here goes into the access record (app/lib/accessLog.ts).
+export const GET = audited('users', handleGET)
+export const DELETE = audited('users', handleDELETE)
+export const POST = audited('users', handlePOST, 'change')

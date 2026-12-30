@@ -3,6 +3,7 @@ import OpenAI from 'openai'
 import { randomUUID } from 'crypto'
 import { getCaller, getGroupRole, isManager, serverDb, unauthorized } from '../../lib/auth'
 import { notifyGroup } from '../../lib/notify'
+import { audited } from '../../lib/accessLog'
 
 // Server-side writes use the service-role client. Who is calling comes from the verified session token
 // (app/lib/auth.ts), never from the userId / userEmail / userRole fields of the form.
@@ -53,7 +54,7 @@ function chunkText(text: string, maxChars = 1500): string[] {
 }
 
 // POST /api/upload — upload a file or manual entry to the knowledge base
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const caller = await getCaller(req)
   if (!caller) return unauthorized()
 
@@ -255,3 +256,6 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json({ success: true, chunks: savedCount, fileName })
 }
+
+// Every request here goes into the access record (app/lib/accessLog.ts).
+export const POST = audited('upload', handlePOST)

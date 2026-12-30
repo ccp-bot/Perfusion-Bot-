@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import Anthropic from '@anthropic-ai/sdk'
 import { getCaller, serverDb as supabase } from '../../lib/auth'
+import { audited } from '../../lib/accessLog'
 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY!, timeout: 100_000, maxRetries: 1 })
 
 // POST /api/whatsapp-times — pull IN/OUT times out of the owner's WhatsApp chat into structured rows.
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const caller = await getCaller(req)
   if (!caller?.isPlatformOwner) return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
   const { groupId } = await req.json()
@@ -48,3 +49,6 @@ Rules:
     return NextResponse.json({ error: e?.message || 'Could not read the times.' }, { status: 500 })
   }
 }
+
+// Every request here goes into the access record (app/lib/accessLog.ts).
+export const POST = audited('team-chat', handlePOST, 'view')

@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCaller, getGroupRole, serverDb as supabase, unauthorized, forbidden } from '../../../lib/auth'
+import { audited } from '../../../lib/accessLog'
 
 const admin = supabase
 
 // GET /api/checklists/download?id=xxx&ticket=… — redirect to a 5-minute signed download URL.
 // Opened as a plain link, so the caller comes from a download ticket (app/lib/apiDownload.ts) or the session token.
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const id = searchParams.get('id')
 
@@ -31,3 +32,6 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.redirect(signedUrl.signedUrl)
 }
+
+// Every request here goes into the access record (app/lib/accessLog.ts).
+export const GET = audited('checklists', handleGET)

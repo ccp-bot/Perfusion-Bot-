@@ -1,7 +1,10 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import { twoStepNeeds } from '../lib/twoStep'
+import { markActive } from '../lib/idle'
+import CodeStep from '../components/CodeStep'
 import { withTimeout, isTimeoutError, TIMEOUTS } from '../lib/timeouts'
 
 // Sign-in steps get a time limit so a stalled Supabase never leaves the button on "Please wait..." forever.
@@ -22,6 +25,29 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false)
   const [resetSent, setResetSent] = useState(false)
   const [resetLoading, setResetLoading] = useState(false)
+
+  const [needsCode, setNeedsCode] = useState(false)
+  const [idleNote, setIdleNote] = useState(false)
+
+  // Password accepted: ask for the code, send people to set it up, or go in.
+  async function goIn() {
+    markActive()
+    const needs = await withTimeout(twoStepNeeds(), LOGIN_LIMIT, 'Signing in')
+    if (needs === 'code') { setNeedsCode(true); setLoading(false); return }
+    window.location.href = needs === 'setup' ? '/two-step' : '/'
+  }
+
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search)
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (q.get('why') === 'idle') setIdleNote(true)
+    if (q.get('step') === 'code') void twoStepNeeds().then(n => { if (n === 'code') setNeedsCode(true) })
+  }, [])
+
+  async function useOtherAccount() {
+    await supabase.auth.signOut({ scope: 'local' })
+    setNeedsCode(false); setPassword('')
+  }
 
   async function handleResetPassword() {
     if (!email) {
@@ -51,7 +77,7 @@ export default function LoginPage() {
       if (error) {
         setError(authErrorText(error))
       } else {
-        window.location.href = '/'
+        await goIn()
         return
       }
     } catch (e) { setError(authErrorText(e)) }
@@ -102,9 +128,18 @@ export default function LoginPage() {
           </div>
 
           <div style={{ fontSize: '0.82rem', fontWeight: '500', color: '#94a3b8', marginBottom: '1.25rem', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-            {isSignUp ? 'Create your account' : 'Sign in to continue'}
+            {needsCode ? 'Enter your code' : isSignUp ? 'Create your account' : 'Sign in to continue'}
           </div>
 
+          {idleNote && !needsCode && (
+            <div style={{ color: '#94a3b8', fontSize: '0.8rem', marginBottom: '0.9rem' }}>COR signed you out because it wasn&apos;t being used.</div>
+          )}
+
+          {needsCode ? <>
+            <p style={{ color: '#94a3b8', fontSize: '0.85rem', margin: '0 0 1rem' }}>Open your authenticator app and type the 6-digit code for COR.</p>
+            <CodeStep button="Sign In" onDone={() => { window.location.href = '/' }} />
+            <div onClick={useOtherAccount} style={{ textAlign: 'center', fontSize: '0.8rem', color: '#94a3b8', cursor: 'pointer', marginTop: '1rem' }}>Use a different account</div>
+          </> : <>
           <input
             type="email"
             placeholder="Email address"
@@ -156,6 +191,7 @@ export default function LoginPage() {
             {isSignUp ? 'Already have an account? ' : "Don't have an account? "}
             <span style={{ color: '#94a3b8', fontWeight: '500' }}>{isSignUp ? 'Sign in' : 'Sign up'}</span>
           </div>
+          </>}
         </div>
 
       </div>

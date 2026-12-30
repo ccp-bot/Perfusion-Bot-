@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCaller, serverDb as supabase, unauthorized } from '../../../lib/auth'
+import { audited } from '../../../lib/accessLog'
 
 
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const caller = await getCaller(req)
   if (!caller?.id) return unauthorized()
   const userId = caller.id
@@ -21,7 +22,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ entries: data })
 }
 
-export async function DELETE(req: NextRequest) {
+async function handleDELETE(req: NextRequest) {
   const caller = await getCaller(req)
   if (!caller?.id) return unauthorized()
   const userId = caller.id
@@ -40,3 +41,7 @@ export async function DELETE(req: NextRequest) {
 
   return NextResponse.json({ success: true })
 }
+
+// Every request here goes into the access record (app/lib/accessLog.ts).
+export const GET = audited('logbook', handleGET)
+export const DELETE = audited('logbook', handleDELETE)

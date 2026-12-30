@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCaller, getGroupRole, serverDb as supabase, unauthorized, forbidden } from '../../lib/auth'
 import * as XLSX from 'xlsx'
+import { audited } from '../../lib/accessLog'
 
 
 // GET /api/export?userId=xxx&category=yyy&groupId=zzz
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const category = searchParams.get('category')
   const groupId = searchParams.get('groupId')
@@ -95,3 +96,6 @@ export async function GET(req: NextRequest) {
     },
   })
 }
+
+// Every request here goes into the access record (app/lib/accessLog.ts).
+export const GET = audited('export', handleGET)

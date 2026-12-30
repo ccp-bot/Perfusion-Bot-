@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { supabaseFetch } from '../../../lib/timeouts'
 import { createClient } from '@supabase/supabase-js'
 import { originalsPath } from '../../../lib/originals'
+import { getCaller } from '../../../lib/auth'
+import { audited } from '../../../lib/accessLog'
 
 // Uses the service-role key so it can delete the auth account itself.
 // SUPABASE_SERVICE_ROLE_KEY must be set in the environment (Vercel + .env.local).
@@ -14,15 +16,12 @@ const admin = createClient(
 // POST /api/account/delete — permanently delete the signed-in user's own account and personal data.
 // The account to delete comes from the caller's session token (Authorization: Bearer <access token>),
 // never from the request body, so nobody can delete someone else's account by sending their id.
-export async function POST(req: NextRequest) {
-  const token = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim()
-  if (!token) return NextResponse.json({ error: 'Please sign in again, then try deleting your account.' }, { status: 401 })
+async function handlePOST(req: NextRequest) {
+  const caller = await getCaller(req)
+  if (!caller?.id) return NextResponse.json({ error: 'Your session has expired. Please sign in again, then try deleting your account.' }, { status: 401 })
 
-  const { data: { user }, error: authErr } = await admin.auth.getUser(token)
-  if (authErr || !user) return NextResponse.json({ error: 'Your session has expired. Please sign in again, then try deleting your account.' }, { status: 401 })
-
-  const userId = user.id
-  const email = user.email
+  const userId = caller.id
+  const email = caller.email
 
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
     return NextResponse.json(
@@ -57,3 +56,6 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json({ success: true })
 }
+
+// Every request here goes into the access record (app/lib/accessLog.ts).
+export const POST = audited('account', handlePOST, 'delete')

@@ -179,6 +179,8 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
 - SUPABASE_SERVICE_ROLE_KEY (server only — required for the Daily Task Assistant, usage limits, checklist uploads)
 - DEPT_TIMEZONE (optional, default America/Los_Angeles — what "today" means for daily tasks)
 - TEXTBOOK_SECTION (optional; 'all' shows the "From the textbooks" section to everyone, otherwise platform owner only)
+- NEXT_PUBLIC_IDLE_MINUTES (optional; minutes without use before COR signs the device out; not set = off)
+- NEXT_PUBLIC_TWO_STEP (optional; 'required' makes everyone set up two-step sign-in; not set = each person's choice)
 
 ## Mobile Apps (Capacitor 8)
 - iOS (`ios/`) and Android (`android/`) are Capacitor shells that load https://perfusion-bot.vercel.app (`capacitor.config.ts` → `server.url`), so web pushes reach both apps without a store release
@@ -196,6 +198,12 @@ Repo: https://github.com/ccp-bot/Perfusion-Bot-
   All DB access goes through `serverDb` (service role); the browser uses Supabase for sign-in only. After
   supabase-lockdown.sql the anon key can't touch any table, so a new route on the anon client will fail. Plain-link
   downloads use openApiDownload() (app/lib/apiDownload.ts) → a 2-minute ticket; add new download paths to /api/download-ticket.
+- Access record (app/lib/accessLog.ts, table access_log from supabase-access-log.sql, page /access-log): every route that
+  can hold patient details is exported through audited('<area>', handler). New ones must be too. It stores ids only, never
+  names or text, and the server can add rows but not change or delete them.
+- Two-step sign-in (app/lib/twoStep.ts, /two-step): getCaller() refuses a session that still owes its code.
+- Idle sign-out: app/lib/idle.ts + IdleSignOut.tsx (/chart waits 4x as long). public/sw.js must never store /api/ answers.
+  Tests: npx tsx scripts/test-security.mts
 - Always provide COMPLETE file replacements, never partial edits
 - Import paths for lib/supabase.ts vary by file location — double check
 - File naming is case-sensitive on Vercel (e.g. Equipment.Icon.png not equipment.icon.png)

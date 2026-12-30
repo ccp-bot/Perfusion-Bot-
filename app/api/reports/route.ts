@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCaller, serverDb as supabase, unauthorized } from '../../lib/auth'
+import { audited } from '../../lib/accessLog'
 
 // POST /api/reports — a user flags a wrong COR answer (goes to the platform owner)
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   // The reporter is whoever is signed in (verified token), not a userId / email sent in the body.
   const caller = await getCaller(req)
   if (!caller) return unauthorized()
@@ -27,7 +28,7 @@ export async function POST(req: NextRequest) {
 }
 
 // GET /api/reports?status=open — owner-only list of reports
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   if (!(await getCaller(req))?.isPlatformOwner) {
     return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
@@ -44,7 +45,7 @@ export async function GET(req: NextRequest) {
 }
 
 // PATCH /api/reports — owner resolves/dismisses a report
-export async function PATCH(req: NextRequest) {
+async function handlePATCH(req: NextRequest) {
   if (!(await getCaller(req))?.isPlatformOwner) {
     return NextResponse.json({ error: 'Not authorized' }, { status: 403 })
   }
@@ -53,3 +54,8 @@ export async function PATCH(req: NextRequest) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ success: true })
 }
+
+// Every request here goes into the access record (app/lib/accessLog.ts).
+export const POST = audited('reports', handlePOST)
+export const GET = audited('reports', handleGET)
+export const PATCH = audited('reports', handlePATCH)

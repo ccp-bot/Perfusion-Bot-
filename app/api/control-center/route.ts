@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCaller, getGroupRole, isManager, serverDb as supabase, unauthorized } from '../../lib/auth'
+import { audited } from '../../lib/accessLog'
 
 // Count distinct real documents (by source_file) for a filter, ignoring folder markers / unnamed rows.
 async function distinctFiles(builder: any): Promise<number> {
@@ -18,7 +19,7 @@ async function countRows(builder: any): Promise<number> {
 
 // GET /api/control-center?groupId=&userId=
 // Returns the live "brain" counts for a hospital (company) and, if userId is given, that person too.
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const groupId = searchParams.get('groupId')
   const userId = searchParams.get('userId')
@@ -71,3 +72,6 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({ company, global, individual })
 }
+
+// Every request here goes into the access record (app/lib/accessLog.ts).
+export const GET = audited('control-center', handleGET)

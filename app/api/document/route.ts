@@ -2,11 +2,12 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getCaller, getGroupRole, serverDb as supabase, unauthorized, forbidden } from '../../lib/auth'
 import { referenceBook } from '../../lib/referenceLibrary'
 import { signedOriginalUrl } from '../../lib/originals'
+import { audited } from '../../lib/accessLog'
 
 
 // GET /api/document?name=<source_file>&groupId=&userId= — reassemble a saved document's full text
 // from its chunks, so the user can view the exact file COR cited. Scoped to what they can see.
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const name = searchParams.get('name')
   const groupId = searchParams.get('groupId')
@@ -56,3 +57,6 @@ export async function GET(req: NextRequest) {
   const fileUrl = await signedOriginalUrl(visible.map((d: any) => d.file_path).find((u: any) => u))
   return NextResponse.json({ name, content, fileUrl, category: visible[0].category, folder: visible[0].folder })
 }
+
+// Every request here goes into the access record (app/lib/accessLog.ts).
+export const GET = audited('documents', handleGET)

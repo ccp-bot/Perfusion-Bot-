@@ -32,6 +32,21 @@ export interface Caller {
   viaServiceKey: boolean
 }
 
+// Who each request turned out to be, so the access log (accessLog.ts) needn't ask the sign-in service again.
+const callers = new WeakMap<Request, Caller>()
+export const callerOf = (req: Request): Caller | null => callers.get(req) ?? null
+
+/**
+ * Does this session still owe its two-step code? True when the person turned two-step sign-in on (or COR requires
+ * it: NEXT_PUBLIC_TWO_STEP=required) and this session was opened with the password alone.
+ * Only call with a token the sign-in service has already verified: the level is read from the token itself.
+ */
+export function owesSecondStep(token: string, factors: { status: string }[] | undefined, required = process.env.NEXT_PUBLIC_TWO_STEP === 'required'): boolean {
+  if (!required && !factors?.some(f => f.status === 'verified')) return false
+  try { return JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8')).aal !== 'aal2' }
+  catch { return true }
+}
+
 function bearer(req: Request): string {
   return (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim()
 }
@@ -75,6 +90,12 @@ function callerFromTicket(req: Request): Caller | null {
 
 /** The verified caller, or null when there is no valid session token (or download ticket). */
 export async function getCaller(req: Request): Promise<Caller | null> {
+  const caller = await findCaller(req)
+  if (caller) callers.set(req, caller)
+  return caller
+}
+
+async function findCaller(req: Request): Promise<Caller | null> {
   const token = bearer(req)
   if (!token) return callerFromTicket(req)
   if (serviceKey && sameSecret(token, serviceKey)) {
@@ -83,6 +104,7 @@ export async function getCaller(req: Request): Promise<Caller | null> {
   try {
     const { data, error } = await serverDb.auth.getUser(token)
     if (error || !data?.user?.email) return null
+    if (owesSecondStep(token, data.user.factors)) return null
     const email = data.user.email.toLowerCase()
     return { id: data.user.id, email, isPlatformOwner: email === SUPER_OWNER, viaServiceKey: false }
   } catch {

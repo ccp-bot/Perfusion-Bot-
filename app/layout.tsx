@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import AuthFetch from "./components/AuthFetch";
+import IdleSignOut from "./components/IdleSignOut";
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -39,6 +40,7 @@ export default function RootLayout({
       </head>
       <body style={{ margin: 0, background: '#0f1117' }}>
         <AuthFetch />
+        <IdleSignOut />
         {children}
         <script
           dangerouslySetInnerHTML={{

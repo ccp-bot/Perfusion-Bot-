@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getCaller, getGroupRole, serverDb as supabase, unauthorized } from '../../lib/auth'
+import { audited } from '../../lib/accessLog'
 
 // Who is calling comes from the verified session token (app/lib/auth.ts). The userId / email / userEmail
 // fields the app still sends are ignored.
 
 // GET /api/groups — the caller's groups, role, and members
-export async function GET(req: NextRequest) {
+async function handleGET(req: NextRequest) {
   const caller = await getCaller(req)
   if (!caller) return unauthorized()
 
@@ -73,7 +74,7 @@ export async function GET(req: NextRequest) {
 }
 
 // POST /api/groups — create a new group (platform owner only)
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const caller = await getCaller(req)
   if (!caller) return unauthorized()
   if (!caller.isPlatformOwner) {
@@ -95,7 +96,7 @@ export async function POST(req: NextRequest) {
 }
 
 // PATCH /api/groups — invite member, change role, or rename group
-export async function PATCH(req: NextRequest) {
+async function handlePATCH(req: NextRequest) {
   const caller = await getCaller(req)
   if (!caller) return unauthorized()
 
@@ -169,7 +170,7 @@ export async function PATCH(req: NextRequest) {
 }
 
 // DELETE /api/groups — remove a member
-export async function DELETE(req: NextRequest) {
+async function handleDELETE(req: NextRequest) {
   const caller = await getCaller(req)
   if (!caller) return unauthorized()
 
@@ -204,3 +205,9 @@ export async function DELETE(req: NextRequest) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ success: true })
 }
+
+// Every request here goes into the access record (app/lib/accessLog.ts).
+export const GET = audited('team-members', handleGET)
+export const POST = audited('team-members', handlePOST)
+export const PATCH = audited('team-members', handlePATCH)
+export const DELETE = audited('team-members', handleDELETE)
