@@ -3877,11 +3877,12 @@ export default function Home() {
                           return (
                             <div key={file} style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '10px', padding: '0.7rem', marginBottom: '0.5rem' }}>
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '0.5rem' }}>
-                                <div style={{ flex: 1, minWidth: 0 }}>
+                                <button onClick={() => openDocument(file)} title={`Open ${file}`} style={{ flex: 1, minWidth: 0, background: 'transparent', border: 'none', padding: 0, textAlign: 'left', font: 'inherit', cursor: 'pointer' }}>
                                   <div style={{ fontSize: '0.8rem', color: '#e2e8f0', fontWeight: '500', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>&#128196; {file}</div>
                                   <div style={{ fontSize: '0.65rem', color: '#4a5568', marginTop: '2px' }}>{new Date(chunks[0].created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} &middot; {chunks.length} section{chunks.length > 1 ? 's' : ''}{chunks[0].uploaded_by ? ' · ' + chunks[0].uploaded_by : ''}</div>
                                   {prevDates.length > 0 && <div style={{ fontSize: '0.62rem', color: '#6b7280', marginTop: '3px' }}>Earlier versions (archived, not used by COR): {prevDates.join(', ')}</div>}
-                                </div>
+                                </button>
+                                <button onClick={() => openDocument(file)} tabIndex={-1} aria-hidden="true" style={{ background: 'transparent', border: 'none', padding: 0, color: '#93c5fd', fontSize: '0.7rem', cursor: 'pointer', flexShrink: 0 }}>Open</button>
                                 {isAdmin && (
                                   <button onClick={() => deleteProtocolFile(file)} title="Delete protocol" style={{ background: 'transparent', border: 'none', color: '#6b7280', fontSize: '0.85rem', cursor: 'pointer', flexShrink: 0 }}>&#10005;</button>
                                 )}
