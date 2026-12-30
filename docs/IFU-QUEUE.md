@@ -65,11 +65,26 @@ Haemonetics, Fresenius / Xenios, Edwards, Werfen, Nipro, Braile.
 
 | Status | Cat | Device | Manufacturer | Model / catalog # | IFU doc # · rev · date | Region | Official link | Found | Notes |
 |---|---|---|---|---|---|---|---|---|---|
-| found | 5 | Cardiohelp-i console | Getinge (Maquet) | Cardiohelp-i | MCP DMS 2183212 v12 · confirm rev/date on cover | US | [getinge.com](https://getinge.com/dam/hospital/documents/english/mcp-dms-2183212-v12-ifu_-cardiohelp-i_-mcv-ga-10000724-en_-us-en-us.pdf) | 2026-12-18 | UCD pilot |
-| found | 5 | HLS Set Advanced | Getinge (Maquet) | HLS Set Advanced 5.0 / 7.0 | MCP DMS 2014678 v6 · confirm rev/date on cover | US | [getinge.com](https://getinge.com/dam/hospital/documents/english/mcp-dms-2014678-v6-ifu_-hls-set-advanced_-g-660_-us-en-us.pdf) | 2026-12-18 | UCD pilot. Check Getinge's US indications-for-use change letter too |
-| login required | 1 | Quantum Perfusion System (all modules) | Spectrum Medical | Quantum | — | US | Not posted publicly; request from Spectrum rep | 2026-12-18 | UCD pilot |
-| login required | 5 | VitalFlow ECMO system | Medtronic | VitalFlow | — | US | Medtronic rep or [manuals.medtronic.com](https://manuals.medtronic.com/) | 2026-12-18 | UCD pilot |
+| ingested | 5 | Cardiohelp-i console | Getinge (Maquet) | Cardiohelp-i | MCP DMS 2183212 v12 · rev 2.3 · 2025-01 | US | [link](https://www.getinge.com/us/products/cardiohelp-system/) | 2026-12-18 | Ingested 2026-12-18. UCD pilot |
+| ingested | 5 | HLS Set Advanced | Getinge (Maquet) | HLS Set Advanced 5.0 / 7.0 | MCP DMS 2014678 v6 · rev 3.3 · 2025-01 | US | [link](https://www.getinge.com/us/products/cardiohelp-system/) | 2026-12-18 | Ingested 2026-12-18. UCD pilot |
+| ingested | 5 | Cardiohelp intra-hospital transport | Getinge (Maquet) | Cardiohelp transport | MCP DMS 2184853 v7 · 2025-01 | US | [link](https://www.getinge.com/us/products/cardiohelp-system/) | 2026-12-18 | Ingested 2026-12-18 |
+| ingested | 1 | Heater-Cooler System 3T | LivaNova | 3T (16-xx-xx) | Operating Instructions USA rev 24 · 2025-05 | US | [link](https://www.livanova.com/cardiopulmonary/en-us/heater-cooler) | 2026-12-18 | Ingested 2026-12-18 |
+| ingested | 1 | 3T Aerosol Collection Set | LivaNova | 050900100 | CP IFU rev 006 | All | [link](https://www.livanova.com/cardiopulmonary/en-us/heater-cooler) | 2026-12-18 | Ingested 2026-12-18. Mostly pictures + many languages, so low search value |
+| ingested | 7 | CentriMag Circulatory Support System | Abbott | CentriMag | Clinical Reference Manual PL-0318 rev 00 · 2019 | US | [link](https://manuals.eifu.abbott/content/dam/av/manuals-eifu/global/US/en/PL-0318_00.PDF) | 2026-12-18 | Ingested 2026-12-18. Console operating manual and pump IFU not found publicly |
+| ingested | 3 | Arterial perfusion cannula | Edwards | Arterial perfusion cannulae | DOC-0154992A · 2020 | US | [link](https://eifu.edwards.com/eifu/5d4dd5ad46e0fb0001c61ac7/DOC-0154992A.pdf) | 2026-12-18 | Ingested 2026-12-18. |
+| ingested | 3 | Aortic perfusion cannula | Edwards | Aortic perfusion cannulae | DOC-0154993A · 2020 | US | [link](https://eifu.edwards.com/eifu/5d4dd5ad46e0fb0001c61ac7/DOC-0154993A.pdf) | 2026-12-18 | Ingested 2026-12-18. |
+| ingested | 3 | Retrograde coronary sinus cardioplegia catheter | Edwards | Malleable stylet | DOC-0171127A · 2021 | US | [link](https://eifu.edwards.com/eifu/5d4dd5ad46e0fb0001c61ac7/DOC-0171127A.pdf) | 2026-12-18 | Ingested 2026-12-18. |
+| found | 7 | Impella heart pumps (CP, 5.5, RP Flex, controller) | Abiomed (J&J MedTech) | Impella | — | US | [link](https://www.abiomed.com/en-us/e-ifu) | 2026-12-18 | Public e-IFU page, but it only works in a browser: download the PDFs and upload them |
+| found | 6 | Cell Saver Elite+ | Haemonetics | Cell Saver Elite+ | User manual 130859-US | US | [link](https://hospital.haemonetics.com/cell-salvage/cell-saver-elite-plus) | 2026-12-18 | Old public link is dead after a site move; ask Haemonetics or the rep for the current manual |
+| found | 6 | Hemochron Signature Elite | Werfen | Signature Elite | — | US | [link](https://www.werfen.com/na/en/document-library) | 2026-12-18 | Werfen document library only works in a browser; download and upload |
+| login required | 1 | Quantum Perfusion System (HLM, centrifugal pump + disposable, QV2 ventilation module, workstation) | Spectrum Medical | Quantum | — | US | — | 2026-12-18 | Not posted publicly. Ask Spectrum rep. UCD |
+| login required | 5 | VitalFlow ECMO system | Medtronic | VitalFlow console / pump | — | US | [link](https://manuals.medtronic.com/) | 2026-12-18 | Ask Medtronic rep. UCD |
+| login required | 2 | Medtronic perfusion line (Affinity Fusion / Pixie oxygenators, BPX-80, Bio-Console 560, Bio-Medicus and DLP cannulae) | Medtronic | various | — | US | [link](https://manuals.medtronic.com/) | 2026-12-18 | Medtronic's site blocks automated download; ask rep or download from manuals.medtronic.com |
+| login required | 2 | Terumo CV line (System 1 HLM, Capiox oxygenators, CDI 500, Sarns cardioplegia) | Terumo Cardiovascular | various | — | US | — | 2026-12-18 | No public US eIFU portal found (EU portal only). Ask Terumo rep |
+| login required | 1 | Getinge non-Cardiohelp line (Quadrox-i/iD, HU 35, Rotaflow II, HL 40, VHK reservoirs) | Getinge (Maquet) | various | — | US | — | 2026-12-18 | Getinge's US site only posts the Cardiohelp IFUs; others are international versions. Ask Getinge rep for US IFUs |
+| login required | 1 | LivaNova S5 / Essenz HLM, Inspire oxygenators, Revolution pump, Xtra cell saver | LivaNova | various | — | US | — | 2026-12-18 | US pages only post safety info and old COVID-era supplements. Ask LivaNova rep |
 
 ## Scout log
 
 One line per run: date — category searched — new finds — revisions found — blockers.
+2026-12-18 — first manual sweep (all categories) — 9 ingested, 3 public but browser-only, 6 manufacturer lines need reps — upload API now requires sign-in, so later uploads go through the app
